@@ -13,7 +13,11 @@ import {
 } from '@/components/auth/AuthInputs';
 import { SocialLoginButton } from '@/components/auth/SocialLoginButton';
 import { PrimaryButton } from '@/components/ui/Buttons';
-import { OAuthProvider, sanitizeRedirectPath } from '@/services/authService';
+import {
+  getAuthConfigNotice,
+  OAuthProvider,
+  sanitizeRedirectPath,
+} from '@/services/authService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -96,13 +100,16 @@ export const LoginPage: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {!isConfigured && (
-          <VerificationNotice
-            variant="config"
-            title="Supabase Auth is not configured"
-            description="Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local to enable live authentication. Authentication is never simulated."
-          />
-        )}
+        {!isConfigured && (() => {
+          const notice = getAuthConfigNotice();
+          return (
+            <VerificationNotice
+              variant="config"
+              title={notice.title}
+              description={notice.description}
+            />
+          );
+        })()}
 
         {sessionExpired && (
           <VerificationNotice

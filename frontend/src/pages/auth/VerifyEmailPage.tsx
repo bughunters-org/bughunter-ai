@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Mail, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { getAuthConfigNotice } from '@/services/authService';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { AuthInput, FormError, VerificationNotice } from '@/components/auth/AuthInputs';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
@@ -56,13 +57,16 @@ export const VerifyEmailPage: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {!isConfigured && (
-          <VerificationNotice
-            variant="config"
-            title="Supabase Auth is not configured"
-            description="Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local to send verification emails."
-          />
-        )}
+        {!isConfigured && (() => {
+          const notice = getAuthConfigNotice();
+          return (
+            <VerificationNotice
+              variant="config"
+              title={notice.title}
+              description={notice.description}
+            />
+          );
+        })()}
 
         <VerificationNotice
           variant="verification"

@@ -12,7 +12,7 @@ import {
 } from '@/components/auth/AuthInputs';
 import { AuthLoadingScreen } from '@/components/auth/AuthLoadingScreen';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
-import { evaluatePasswordStrength } from '@/services/authService';
+import { evaluatePasswordStrength, getAuthConfigNotice } from '@/services/authService';
 
 export const ResetPasswordPage: React.FC = () => {
   const navigate = useNavigate();
@@ -82,13 +82,16 @@ export const ResetPasswordPage: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {!isConfigured && (
-          <VerificationNotice
-            variant="config"
-            title="Supabase Auth is not configured"
-            description="Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local to use password recovery."
-          />
-        )}
+        {!isConfigured && (() => {
+          const notice = getAuthConfigNotice();
+          return (
+            <VerificationNotice
+              variant="config"
+              title={notice.title}
+              description={notice.description}
+            />
+          );
+        })()}
 
         {completed ? (
           <VerificationNotice

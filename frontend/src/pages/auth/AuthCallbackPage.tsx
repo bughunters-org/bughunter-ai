@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { authService, sanitizeRedirectPath } from '@/services/authService';
+import {
+  authService,
+  getAuthConfigNotice,
+  sanitizeRedirectPath,
+} from '@/services/authService';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import { FormError, VerificationNotice } from '@/components/auth/AuthInputs';
 import { AuthLoadingScreen } from '@/components/auth/AuthLoadingScreen';
@@ -18,9 +22,7 @@ export const AuthCallbackPage: React.FC = () => {
     const handleCallback = async () => {
       if (!authService.isConfigured()) {
         if (active) {
-          setError(
-            'Supabase authentication is not configured in this environment. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
-          );
+          setError(getAuthConfigNotice().description);
           setProcessing(false);
         }
         return;

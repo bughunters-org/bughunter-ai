@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { getAuthConfigNotice } from '@/services/authService';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 import {
   AuthForm,
@@ -63,13 +64,16 @@ export const ForgotPasswordPage: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {!isConfigured && (
-          <VerificationNotice
-            variant="config"
-            title="Supabase Auth is not configured"
-            description="Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local to send password recovery emails."
-          />
-        )}
+        {!isConfigured && (() => {
+          const notice = getAuthConfigNotice();
+          return (
+            <VerificationNotice
+              variant="config"
+              title={notice.title}
+              description={notice.description}
+            />
+          );
+        })()}
 
         <FormError message={formError} />
 

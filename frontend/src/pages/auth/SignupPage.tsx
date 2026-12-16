@@ -14,7 +14,12 @@ import {
 } from '@/components/auth/AuthInputs';
 import { SocialLoginButton } from '@/components/auth/SocialLoginButton';
 import { PrimaryButton } from '@/components/ui/Buttons';
-import { evaluatePasswordStrength, OAuthProvider, sanitizeRedirectPath } from '@/services/authService';
+import {
+  evaluatePasswordStrength,
+  getAuthConfigNotice,
+  OAuthProvider,
+  sanitizeRedirectPath,
+} from '@/services/authService';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -123,13 +128,16 @@ export const SignupPage: React.FC = () => {
       }
     >
       <div className="space-y-4">
-        {!isConfigured && (
-          <VerificationNotice
-            variant="config"
-            title="Supabase Auth is not configured"
-            description="Configure VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in frontend/.env.local before creating an account."
-          />
-        )}
+        {!isConfigured && (() => {
+          const notice = getAuthConfigNotice();
+          return (
+            <VerificationNotice
+              variant="config"
+              title={notice.title}
+              description={notice.description}
+            />
+          );
+        })()}
 
         <FormError message={formError} />
 
