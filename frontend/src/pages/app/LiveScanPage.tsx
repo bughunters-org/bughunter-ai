@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Globe, Clock, ArrowRight, Info, CheckCircle2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
@@ -9,64 +9,10 @@ import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 
 export const LiveScanPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { scans, updateScan } = useApp();
+  const { scans } = useApp();
 
   const requestedId = searchParams.get('scanId');
   const activeScan = scans.find((s) => s.id === requestedId) ?? scans[0];
-
-  const [simTick, setSimTick] = useState(0);
-
-  // Advance simulated demo scan smoothly if it is currently 'running'
-  useEffect(() => {
-    if (!activeScan || activeScan.status !== 'running') return;
-
-    const timer = setInterval(() => {
-      setSimTick((t) => t + 1);
-    }, 1400);
-
-    return () => clearInterval(timer);
-  }, [activeScan]);
-
-  useEffect(() => {
-    if (!activeScan || activeScan.status !== 'running' || simTick === 0) return;
-
-    updateScan(activeScan.id, (scan) => {
-      const nextModules = scan.modules.map((m) => ({ ...m }));
-      const runningIdx = nextModules.findIndex((m) => m.status === 'running');
-
-      if (runningIdx === -1) {
-        return {
-          ...scan,
-          status: 'completed',
-          pagesTested: scan.pagesDiscovered,
-          issuesFound: 4,
-        };
-      }
-
-      const current = nextModules[runningIdx];
-      const nextProg = Math.min(100, current.progress + 35);
-      current.progress = nextProg;
-
-      if (nextProg >= 100) {
-        current.status = 'completed';
-        current.summary = 'Simulated module checks finished';
-        if (runningIdx + 1 < nextModules.length) {
-          nextModules[runningIdx + 1].status = 'running';
-          nextModules[runningIdx + 1].progress = 20;
-          nextModules[runningIdx + 1].summary = 'Running simulated checks...';
-        }
-      }
-
-      const allDone = nextModules.every((m) => m.status === 'completed');
-      return {
-        ...scan,
-        modules: nextModules,
-        pagesTested: Math.min(scan.pagesDiscovered, scan.pagesTested + 2),
-        status: allDone ? 'completed' : 'running',
-        issuesFound: allDone ? 4 : scan.issuesFound,
-      };
-    });
-  }, [simTick, activeScan?.id]);
 
   if (!activeScan) {
     return (
@@ -85,13 +31,11 @@ export const LiveScanPage: React.FC = () => {
   );
 
   const feedEvents = [
-    { time: activeScan.startedAt, msg: `Initialized simulated audit session ${activeScan.id}` },
-    { time: '+00:04', msg: `Discovered ${activeScan.pagesDiscovered} candidate routes on ${activeScan.websiteDomain}` },
     ...activeScan.modules
-      .filter((m) => m.status !== 'pending')
-      .map((m, idx) => ({
-        time: `+00:${10 + idx * 6}`,
-        msg: `${m.label}: ${m.status === 'completed' ? 'Completed simulated checks' : m.summary}`,
+      .map((module) => ({
+        status: module.status,
+        label: module.label,
+        msg: module.summary,
       })),
   ];
 
@@ -102,7 +46,7 @@ export const LiveScanPage: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#172522]">
             {activeScan.status === 'completed'
-              ? 'Website audit preview ready.'
+              ? 'Website scan completed.'
               : 'Website audit in progress.'}
           </h1>
           <p className="mt-1 text-sm text-[#687A76]">
@@ -125,13 +69,11 @@ export const LiveScanPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Explicit Mock Notice */}
       <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
         <span>
-          <strong>Simulated Demo Scan:</strong> Progress and events shown here are mocked on the
-          frontend to demonstrate the Live Scan experience. No live crawl is occurring against{' '}
-          <span className="font-mono">{activeScan.websiteUrl}</span>.
+          Scan status and module progress are refreshed from the backend. The scan is running
+          against <span className="font-mono">{activeScan.websiteUrl}</span>.
         </span>
       </div>
 
@@ -161,7 +103,7 @@ export const LiveScanPage: React.FC = () => {
             <span className="font-display text-2xl font-bold text-[#172522]">
               {overallProgress}%
             </span>
-            <p className="text-xs text-[#687A76]">Overall simulated progress</p>
+            <p className="text-xs text-[#687A76]">Overall backend progress</p>
           </div>
         </div>
 
@@ -210,14 +152,18 @@ export const LiveScanPage: React.FC = () => {
           {/* Live Activity Feed */}
           <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5">
             <h3 className="font-display text-base font-semibold text-[#172522]">
-              Live Activity Feed (Simulated)
+              Backend Scan Activity
             </h3>
             <div className="mt-4 space-y-3 max-h-64 overflow-y-auto pr-1">
-              {feedEvents.map((ev, i) => (
-                <div key={i} className="flex items-start gap-2.5 text-xs">
+              {feedEvents.map((event) => (
+                <div key={event.label} className="flex items-start gap-2.5 text-xs">
                   <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
-                  <span className="font-mono text-[11px] text-[#687A76] shrink-0">{ev.time}</span>
-                  <span className="text-[#172522]">{ev.msg}</span>
+                  <span className="font-mono text-[11px] capitalize text-[#687A76] shrink-0">
+                    {event.status}
+                  </span>
+                  <span className="text-[#172522]">
+                    <strong>{event.label}:</strong> {event.msg}
+                  </span>
                 </div>
               ))}
             </div>

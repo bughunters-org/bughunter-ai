@@ -32,14 +32,14 @@ export const FindingDetailsPage: React.FC = () => {
     );
   }
 
-  const handleGeneratePrompt = () => {
-    createRepairFromFinding(finding, 'prompt');
-    navigate(`/app/repair-prompt?findingId=${finding.id}`);
+  const handleGeneratePrompt = async () => {
+    const repair = await createRepairFromFinding(finding, 'prompt');
+    if (repair) navigate(`/app/repair-prompt?findingId=${finding.id}`);
   };
 
-  const handleCreateGitHubRepair = () => {
-    const repair = createRepairFromFinding(finding, 'github');
-    navigate(`/app/github-repair?repairId=${repair.id}`);
+  const handleCreateGitHubRepair = async () => {
+    const repair = await createRepairFromFinding(finding, 'github');
+    if (repair) navigate(`/app/github-repair?repairId=${repair.id}`);
   };
 
   return (

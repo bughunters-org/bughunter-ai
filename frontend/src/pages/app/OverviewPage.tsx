@@ -7,12 +7,11 @@ import {
   ShieldCheck,
   PlusCircle,
   ArrowUpRight,
-  Info,
 } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { useApp } from '@/context/AppContext';
 import { DashboardCard } from '@/components/ui/DashboardCard';
-import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
+import { PrimaryButton } from '@/components/ui/Buttons';
 import { StatusBadge } from '@/components/ui/Badges';
 import { ActivityTimeline } from '@/components/app/ActivityTimeline';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -20,40 +19,28 @@ import { EmptyState } from '@/components/ui/EmptyState';
 const CATEGORY_COLORS = ['#167F70', '#5ED6C1', '#E5A545', '#687A76'];
 
 export const OverviewPage: React.FC = () => {
-  const {
-    scans,
-    findings,
-    repairs,
-    activities,
-    showEmptyDemoState,
-    setShowEmptyDemoState,
-  } = useApp();
+  const { scans, findings, repairs, activities } = useApp();
   const navigate = useNavigate();
 
-  const visibleScans = showEmptyDemoState ? [] : scans;
-  const visibleFindings = showEmptyDemoState ? [] : findings;
-  const visibleRepairs = showEmptyDemoState ? [] : repairs;
-  const visibleActivities = showEmptyDemoState ? [] : activities;
-
-  const uniqueDomains = new Set(visibleScans.map((s) => s.websiteDomain)).size;
-  const verifiedRepairsCount = visibleRepairs.filter((r) => r.status === 'verified').length;
+  const uniqueDomains = new Set(scans.map((s) => s.websiteDomain)).size;
+  const verifiedRepairsCount = repairs.filter((r) => r.status === 'verified').length;
 
   const chartData = [
     {
       name: 'Functional',
-      value: visibleFindings.filter((f) => f.category === 'functional').length,
+      value: findings.filter((f) => f.category === 'functional').length,
     },
     {
       name: 'UI & Visual',
-      value: visibleFindings.filter((f) => f.category === 'ui_visual').length,
+      value: findings.filter((f) => f.category === 'ui_visual').length,
     },
     {
       name: 'Security',
-      value: visibleFindings.filter((f) => f.category === 'security').length,
+      value: findings.filter((f) => f.category === 'security').length,
     },
     {
       name: 'Accessibility',
-      value: visibleFindings.filter((f) => f.category === 'accessibility').length,
+      value: findings.filter((f) => f.category === 'accessibility').length,
     },
   ].filter((d) => d.value > 0);
 
@@ -71,14 +58,6 @@ export const OverviewPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <SecondaryButton
-            type="button"
-            size="sm"
-            pill={false}
-            onClick={() => setShowEmptyDemoState(!showEmptyDemoState)}
-          >
-            {showEmptyDemoState ? 'Show Sample Data' : 'Preview Empty State'}
-          </SecondaryButton>
           <Link to="/app/new-scan">
             <PrimaryButton size="md" pill={false}>
               <PlusCircle className="h-4 w-4" />
@@ -88,44 +67,30 @@ export const OverviewPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Clear Sample Data Notice */}
-      <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
-        <span>
-          <strong>Sample Demo Workspace:</strong> Metrics, scans, and findings shown below are
-          structured frontend demo data for previewing workflows prior to FastAPI &amp; Supabase
-          connection.
-        </span>
-      </div>
-
-      {/* 4 Summary Cards */}
+      {/* Workspace Summary */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <DashboardCard
           title="Total Scans"
-          value={visibleScans.length}
-          subtitle="Sample audit runs"
-          badge="Sample"
+          value={scans.length}
+          subtitle="Backend scan records"
           icon={ScanSearch}
         />
         <DashboardCard
           title="Websites Tested"
           value={uniqueDomains}
-          subtitle="Distinct sample domains"
-          badge="Sample"
+          subtitle="Distinct scanned domains"
           icon={Globe}
         />
         <DashboardCard
           title="Issues Detected"
-          value={visibleFindings.length}
-          subtitle="Across 4 test categories"
-          badge="Sample"
+          value={findings.length}
+          subtitle="Returned by the backend"
           icon={AlertTriangle}
         />
         <DashboardCard
           title="Repairs Verified"
           value={verifiedRepairsCount}
           subtitle="Passed post-patch checks"
-          badge="Sample"
           icon={ShieldCheck}
         />
       </div>
@@ -137,7 +102,7 @@ export const OverviewPage: React.FC = () => {
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E5EFEB]">
             <div>
               <h2 className="font-display text-base font-semibold text-[#172522]">Recent Scans</h2>
-              <p className="text-xs text-[#687A76]">Latest website audit runs (sample data)</p>
+              <p className="text-xs text-[#687A76]">Latest website scans from the backend</p>
             </div>
             <Link
               to="/app/scans"
@@ -147,7 +112,7 @@ export const OverviewPage: React.FC = () => {
             </Link>
           </div>
 
-          {visibleScans.length === 0 ? (
+          {scans.length === 0 ? (
             <EmptyState
               className="mt-5"
               icon={ScanSearch}
@@ -173,7 +138,7 @@ export const OverviewPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E5EFEB] text-sm">
-                  {visibleScans.slice(0, 5).map((scan) => (
+                  {scans.slice(0, 5).map((scan) => (
                     <tr key={scan.id} className="hover:bg-[#F6FCFA]/60">
                       <td className="py-3.5 pr-4">
                         <div className="font-medium text-[#172522]">{scan.websiteDomain}</div>
@@ -196,7 +161,7 @@ export const OverviewPage: React.FC = () => {
                           type="button"
                           onClick={() =>
                             navigate(
-                              scan.status === 'running'
+                              scan.status === 'running' || scan.status === 'queued'
                                 ? `/app/live-scan?scanId=${scan.id}`
                                 : `/app/findings?scanId=${scan.id}`
                             )
@@ -220,7 +185,7 @@ export const OverviewPage: React.FC = () => {
           <h2 className="font-display text-base font-semibold text-[#172522]">
             Issues by Category
           </h2>
-          <p className="text-xs text-[#687A76]">Distribution across sample findings</p>
+          <p className="text-xs text-[#687A76]">Distribution across backend findings</p>
 
           {chartData.length === 0 ? (
             <EmptyState
@@ -296,14 +261,14 @@ export const OverviewPage: React.FC = () => {
           </div>
         </div>
 
-        {visibleActivities.length === 0 ? (
+        {activities.length === 0 ? (
           <EmptyState
             icon={ShieldCheck}
             title="No recent activity"
-            description="Events will appear here once you launch a website audit or review a proposed repair."
+            description="The backend does not currently provide an activity history endpoint."
           />
         ) : (
-          <ActivityTimeline events={visibleActivities} />
+          <ActivityTimeline events={activities} />
         )}
       </div>
     </div>

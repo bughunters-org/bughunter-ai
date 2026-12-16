@@ -3,6 +3,7 @@ import { Github, GitBranch, ShieldCheck, Info, Link2Off } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { PrimaryButton, SecondaryButton, DestructiveButton } from '@/components/ui/Buttons';
 import { StatusBadge } from '@/components/ui/Badges';
+import { EmptyState } from '@/components/ui/EmptyState';
 
 export const GitHubIntegrationPage: React.FC = () => {
   const {
@@ -74,10 +75,10 @@ export const GitHubIntegrationPage: React.FC = () => {
               type="button"
               size="md"
               pill={false}
-              onClick={() => toggleGitHubConnection(true)}
+              disabled
             >
               <Github className="h-4 w-4" />
-              Connect GitHub (Demo Preview)
+              GitHub integration unavailable
             </PrimaryButton>
           )}
         </div>
@@ -142,8 +143,15 @@ export const GitHubIntegrationPage: React.FC = () => {
       {/* Repository Cards */}
       <div>
         <h2 className="mb-3 font-display text-base font-semibold text-[#172522]">
-          Sample Repositories
+        Available Repositories
         </h2>
+        {repositories.length === 0 ? (
+        <EmptyState
+          icon={Github}
+          title="No repositories available"
+          description="The backend does not currently provide GitHub repository integration."
+        />
+        ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {repositories.map((repo) => (
             <div
@@ -184,8 +192,9 @@ export const GitHubIntegrationPage: React.FC = () => {
                 </SecondaryButton>
               </div>
             </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

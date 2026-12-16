@@ -10,15 +10,13 @@ import {
   PanelsTopLeft,
   ShieldCheck,
   Accessibility,
-  BrainCircuit,
   Play,
   Info,
   AlertCircle,
   LucideIcon,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { TestingCategory, ViewportOption, Scan } from '@/types';
-import { TestingModuleCard } from '@/components/ui/Cards';
+import { TestingCategory, ViewportOption } from '@/types';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 import { cn } from '@/utils/format';
 
@@ -52,12 +50,6 @@ const MODULES_CONFIG: {
     description: 'Detect missing labels, alt attributes, contrast gaps and keyboard navigation issues.',
     icon: Accessibility,
   },
-  {
-    id: 'ai_investigation',
-    title: 'AI Investigation',
-    description: 'Analyze collected evidence to explain probable causes and prepare repair suggestions.',
-    icon: BrainCircuit,
-  },
 ];
 
 export const NewScanPage: React.FC = () => {
@@ -65,8 +57,7 @@ export const NewScanPage: React.FC = () => {
   const {
     repositories,
     githubConnected,
-    toggleGitHubConnection,
-    createDemoScan,
+    createScan,
     addToast,
   } = useApp();
 
@@ -76,16 +67,9 @@ export const NewScanPage: React.FC = () => {
   const [pageLimit, setPageLimit] = useState(25);
   const [crawlDepth, setCrawlDepth] = useState(3);
   const [viewports, setViewports] = useState<ViewportOption[]>(['desktop', 'tablet', 'mobile']);
-  const [selectedModules, setSelectedModules] = useState<TestingCategory[]>([
-    'functional',
-    'ui_visual',
-    'security',
-    'accessibility',
-    'ai_investigation',
-  ]);
   const [authorized, setAuthorized] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [errors, setErrors] = useState<{ url?: string; modules?: string; viewports?: string; auth?: string }>({});
+  const [errors, setErrors] = useState<{ url?: string; viewports?: string; auth?: string }>({});
 
   const toggleViewport = (vp: ViewportOption) => {
     setViewports((prev) =>
@@ -93,15 +77,9 @@ export const NewScanPage: React.FC = () => {
     );
   };
 
-  const toggleModule = (mod: TestingCategory) => {
-    setSelectedModules((prev) =>
-      prev.includes(mod) ? prev.filter((item) => item !== mod) : [...prev, mod]
-    );
-  };
-
   const activeRepo = repositories.find((r) => r.fullName === repoInput);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextErrors: typeof errors = {};
 
@@ -122,9 +100,6 @@ export const NewScanPage: React.FC = () => {
     if (viewports.length === 0) {
       nextErrors.viewports = 'Select at least one viewport to test.';
     }
-    if (selectedModules.length === 0) {
-      nextErrors.modules = 'Select at least one testing module.';
-    }
     if (!authorized) {
       nextErrors.auth = 'You must confirm ownership or permission before starting a scan.';
     }
@@ -133,45 +108,23 @@ export const NewScanPage: React.FC = () => {
     if (Object.keys(nextErrors).length > 0) return;
 
     setSubmitting(true);
-    const domain = new URL(trimmedUrl).hostname;
-    const scanId = `SCN-${Math.floor(4100 + Math.random() * 899)}`;
-
-    const newScan: Scan = {
-      id: scanId,
+    const scan = await createScan({
       websiteUrl: trimmedUrl,
-      websiteDomain: domain,
-      date: '2026-12-16',
-      startedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      pagesTested: 0,
-      pagesDiscovered: 12,
-      pagesSkipped: 0,
       pageLimit,
       crawlDepth,
       viewports,
-      issuesFound: 0,
-      status: 'running',
       repoFullName: repoInput.trim() || undefined,
       branch: repoInput.trim() ? selectedBranch : undefined,
-      isSample: true,
-      modules: MODULES_CONFIG.filter((m) => selectedModules.includes(m.id)).map((m, idx) => ({
-        category: m.id,
-        label: m.title,
-        status: idx === 0 ? 'running' : 'pending',
-        progress: idx === 0 ? 15 : 0,
-        summary: idx === 0 ? 'Starting simulated module check...' : 'Waiting in queue',
-      })),
-    };
-
-    setTimeout(() => {
-      createDemoScan(newScan);
-      setSubmitting(false);
+    });
+    setSubmitting(false);
+    if (scan) {
       addToast({
-        title: `Simulated audit ${scanId} started`,
-        description: 'Demo scan preview launched. Connect FastAPI backend for live target crawling.',
-        variant: 'info',
+        title: 'Website scan queued',
+        description: `The backend has queued a scan for ${scan.websiteDomain}.`,
+        variant: 'success',
       });
-      navigate(`/app/live-scan?scanId=${scanId}`);
-    }, 450);
+      navigate(`/app/live-scan?scanId=${scan.id}`);
+    }
   };
 
   return (
@@ -188,9 +141,8 @@ export const NewScanPage: React.FC = () => {
       <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
         <span>
-          <strong>Frontend Preview Notice:</strong> Submitting this form launches a simulated
-          audit walkthrough with mock progress events. No external website is crawled until a
-          FastAPI scanner backend is connected.
+          Scans are submitted to the backend and run against the URL you provide. Confirm that
+          you own the website or have permission to test it before continuing.
         </span>
       </div>
 
@@ -256,15 +208,10 @@ export const NewScanPage: React.FC = () => {
                 type="button"
                 pill={false}
                 className="h-11 w-full"
-                onClick={() => {
-                  toggleGitHubConnection(!githubConnected);
-                  if (!githubConnected && !repoInput) {
-                    setRepoInput(repositories[0]?.fullName ?? '');
-                  }
-                }}
+                disabled
               >
                 <Github className="h-4 w-4" />
-                {githubConnected ? 'GitHub Demo Linked' : 'Connect GitHub'}
+                GitHub integration unavailable
               </SecondaryButton>
             </div>
           </div>
@@ -374,35 +321,28 @@ export const NewScanPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Five Testing Modules */}
+        {/* Backend Testing Modules */}
         <section className="rounded-[20px] border border-[#E5EFEB] bg-white p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-display text-base font-semibold text-[#172522]">
-                Five Testing Modules
-              </h2>
-              <p className="text-xs text-[#687A76]">
-                All five testing categories are selected by default.
-              </p>
-            </div>
-            <span className="rounded-full bg-[#DDF8F1] px-2.5 py-1 text-xs font-semibold text-[#167F70]">
-              {selectedModules.length} / 5 selected
-            </span>
+          <div>
+            <h2 className="font-display text-base font-semibold text-[#172522]">
+              Backend Testing Modules
+            </h2>
+            <p className="text-xs text-[#687A76]">
+              These modules run automatically for every scan.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {MODULES_CONFIG.map((mod) => (
-              <TestingModuleCard
-                key={mod.id}
-                title={mod.title}
-                description={mod.description}
-                icon={mod.icon}
-                selected={selectedModules.includes(mod.id)}
-                onToggle={() => toggleModule(mod.id)}
-              />
+              <div key={mod.id} className="rounded-xl border border-[#CBEFE6] bg-[#F6FCFA] p-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#172522]">
+                  <mod.icon className="h-4 w-4 text-[#167F70]" />
+                  {mod.title}
+                </div>
+                <p className="mt-1 text-xs text-[#687A76]">{mod.description}</p>
+              </div>
             ))}
           </div>
-          {errors.modules && <p className="text-xs text-[#B4323B]">{errors.modules}</p>}
         </section>
 
         {/* Authorization & Submit */}
@@ -427,7 +367,7 @@ export const NewScanPage: React.FC = () => {
 
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E5EFEB] pt-4">
             <p className="text-xs text-[#687A76]">
-              Simulated demo launch — prepares live scan dashboard preview.
+              A real scan will be queued by the backend.
             </p>
             <PrimaryButton type="submit" size="lg" loading={submitting}>
               <Play className="h-4 w-4" />
