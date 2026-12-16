@@ -69,11 +69,12 @@ function toUserProfile(
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { profile } = useAuth();
+  const { profile, isAuthenticated } = useAuth();
   const [user, setUser] = useState<UserProfile>(() => toUserProfile(profile));
   const [scans, setScans] = useState<Scan[]>([]);
   const [findings, setFindings] = useState<Finding[]>([]);
   const [repairs, setRepairs] = useState<RepairRecord[]>([]);
+  const [repositories, setRepositories] = useState<GitHubRepository[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [githubConnected, setGithubConnected] = useState<boolean>(false);
   const backendErrorShown = useRef(false);
@@ -92,15 +93,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const refreshBackendData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setScans([]);
+      setFindings([]);
+      setRepairs([]);
+      setRepositories([]);
+      return;
+    }
+
     try {
-      const [nextScans, nextFindings, nextRepairs] = await Promise.all([
+      const [nextScans, nextFindings, nextRepairs, nextRepos] = await Promise.all([
         backendApi.listScans(),
         backendApi.listFindings(),
         backendApi.listRepairs(),
+        backendApi.listRepositories(),
       ]);
       setScans(nextScans);
       setFindings(nextFindings);
       setRepairs(nextRepairs);
+      setRepositories(nextRepos);
+      setGithubConnected(nextRepos.length > 0);
       backendErrorShown.current = false;
     } catch (error) {
       if (!backendErrorShown.current) {
@@ -112,7 +124,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         backendErrorShown.current = true;
       }
     }
-  }, [addToast]);
+  }, [addToast, isAuthenticated]);
 
   useEffect(() => {
     void refreshBackendData();
@@ -314,7 +326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         scans,
         findings,
         repairs,
-        repositories: [],
+        repositories,
         activities: [],
         toasts,
         githubConnected,

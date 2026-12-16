@@ -1,20 +1,56 @@
-# BugHunter AI — Supabase Authentication & Backend Integration Guide
+# BugHunter AI — Supabase Authentication & Environment Setup Guide
 
-## 1. Frontend Environment Variables
-Create `frontend/.env.local` from `frontend/.env.example`:
+## 1. Centralized Environment Architecture
+All local environment files live inside `backend/` so configuration stays centralized while keeping public and private variables strictly separated:
 
-```env
-VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
-VITE_SUPABASE_ANON_KEY=YOUR_PUBLIC_ANON_KEY
-```
+| File | Tracked by Git? | Purpose | Variables |
+| --- | --- | --- | --- |
+| `backend/.env` | **No** (gitignored) | Private backend secrets | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` |
+| `backend/.env.frontend` | **No** (gitignored) | Public browser config loaded by Vite | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` |
+| `backend/.env.example` | **Yes** | Template for `backend/.env` | Empty placeholders |
+| `backend/.env.frontend.example` | **Yes** | Template for `backend/.env.frontend` | Empty Supabase placeholders + `http://localhost:8000` |
 
-Security rules:
-- **Never** put `SUPABASE_SERVICE_ROLE_KEY`, JWT secrets, or OAuth client secrets in `frontend/.env*` or client code.
-- If `VITE_SUPABASE_URL` or `VITE_SUPABASE_ANON_KEY` is missing, the frontend disables auth requests and shows a configuration notice instead of simulating login.
+### Public vs. Private Variables
+- **Public (safe for browser bundle via `VITE_*` allowlist in `frontend/vite.config.ts`)**:
+  - `VITE_SUPABASE_URL`: Your Supabase project URL.
+  - `VITE_SUPABASE_ANON_KEY`: Your Supabase public `anon` / publishable key.
+  - `VITE_API_URL`: FastAPI backend base URL (defaults to `http://localhost:8000` locally).
+- **Private (server-side only — NEVER expose to frontend, logs, or API responses)**:
+  - `SUPABASE_URL`: Server-side Supabase project URL.
+  - `SUPABASE_SECRET_KEY`: Privileged Supabase secret / service-role key.
+
+> `frontend/vite.config.ts` explicitly parses `backend/.env.frontend` and injects only the allowlisted `VITE_*` keys. It never reads `backend/.env`, so `SUPABASE_SECRET_KEY` cannot enter the frontend bundle.
 
 ---
 
-## 2. Supabase Dashboard Configuration
+## 2. Adding Supabase Project Credentials Later
+1. Copy or fill in the centralized files inside `backend/`:
+   - **`backend/.env`**:
+     ```env
+     SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+     SUPABASE_SECRET_KEY=YOUR_SUPABASE_SECRET_OR_SERVICE_ROLE_KEY
+     ```
+   - **`backend/.env.frontend`**:
+     ```env
+     VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+     VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+     VITE_API_URL=http://localhost:8000
+     ```
+2. **Restart both services** after saving environment edits (Vite injects `import.meta.env.*` at startup/build time, and FastAPI loads `backend/.env` on startup):
+   - Frontend: stop `npm run dev` and re-run `cd frontend && npm run dev` (and re-run `npm run build` for production builds).
+   - Backend: stop Uvicorn and re-run `cd backend && poetry run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`.
+3. When values are blank, both apps still start safely: the frontend displays an unconfigured notice without simulating authentication, and `backend/app/supabase_client.py` returns `None` without crashing existing SQLite/scanner routes.
+
+---
+
+## 3. Deployment Environment Variables
+In production (where gitignored `backend/.env` and `backend/.env.frontend` do not exist):
+- **Frontend hosting (Vercel, Netlify, Cloudflare Pages, etc.)**: set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_API_URL` in the hosting provider's environment settings. `frontend/vite.config.ts` prioritizes `process.env` values over `backend/.env.frontend`.
+- **Backend hosting (Render, Fly.io, Cloud Run, Railway, etc.)**: set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in the server environment. `backend/app/config.py` uses `load_dotenv(..., override=False)` so platform environment variables always take precedence.
+
+---
+
+## 4. Supabase Dashboard & OAuth Setup
 1. **Site URL** (`Authentication -> URL Configuration`):
    - Development: `http://localhost:5173`
    - Production: your deployed frontend origin
@@ -23,57 +59,22 @@ Security rules:
    - `http://localhost:5173/reset-password`
    - Add matching production URLs before deploying.
 3. **Email Provider** (`Authentication -> Providers -> Email`):
-   - Enable Email provider and enable **Confirm email** for verification via `/verify-email`.
-4. **Rate Limiting & Abuse Protection** (`Authentication -> Rate Limits`):
-   - Configure Supabase auth rate limits for sign-up, login, OTP/email sends, and password recovery.
+   - Enable Email provider and **Confirm email** for `/verify-email`.
+4. **Google OAuth**: Create a Web OAuth 2.0 Client ID in Google Cloud Console with redirect URI `https://YOUR_PROJECT_ID.supabase.co/auth/v1/callback`, and configure it in Supabase.
+5. **GitHub OAuth (Identity Login Only)**: Create a GitHub OAuth App with callback `https://YOUR_PROJECT_ID.supabase.co/auth/v1/callback`. `authService.signInWithOAuth('github')` requests `read:user user:email` only and never grants repository repair permissions (handled separately in `/app/github`).
 
 ---
 
-## 3. Google OAuth Setup
-1. In Google Cloud Console, create an **OAuth 2.0 Client ID** (Web application).
-2. Add Supabase's callback URL as an Authorized redirect URI:
-   `https://YOUR_PROJECT_ID.supabase.co/auth/v1/callback`
-3. Add the Google Client ID and Client Secret in **Supabase -> Authentication -> Providers -> Google**.
+## 5. Frontend-to-FastAPI Token Flow & Pending Backend Auth Tasks
+### How Frontend Sends Supabase Tokens
+- Once authenticated, the frontend retrieves the active JWT via `authService.getAccessToken()` (from `supabase.auth.getSession()`) and sends it on API requests as:
+  ```http
+  Authorization: Bearer <access_token>
+  ```
 
----
-
-## 4. GitHub OAuth Setup (Identity Login Only)
-1. In GitHub Developer Settings, create an **OAuth App**.
-2. Set Authorization callback URL to:
-   `https://YOUR_PROJECT_ID.supabase.co/auth/v1/callback`
-3. Add the GitHub Client ID and Client Secret in **Supabase -> Authentication -> Providers -> GitHub**.
-4. **Least-Privilege Separation**:
-   - `authService.signInWithOAuth('github')` explicitly requests `read:user user:email` only.
-   - Signing in with GitHub does **not** grant BugHunter AI permission to read private repositories, create repair branches, or open pull requests.
-   - Repository permissions must be requested separately through the GitHub App / Integration workflow (`/app/github`).
-
----
-
-## 5. FastAPI Backend & Database Requirements
-Frontend route protection (`ProtectedRoute`) only controls UI navigation. The FastAPI backend must independently enforce authentication, authorization, and data isolation:
-
-1. **JWT Verification on Every Protected Endpoint**:
-   - Frontend clients obtain the current bearer token via `authService.getAccessToken()` (from `supabase.auth.getSession()`) and pass `Authorization: Bearer <access_token>`.
-   - FastAPI must verify the JWT signature against your Supabase project's JWKS (`https://YOUR_PROJECT_ID.supabase.co/auth/v1/.well-known/jwks.json`) or JWT secret, validating `exp`, `aud == "authenticated"`, and `iss`.
-   - Reject missing, expired, or invalid tokens with `401 Unauthorized`.
-
-2. **Per-User Resource Ownership**:
-   - Extract `user_id` strictly from the verified JWT `sub` claim—never trust a `user_id` sent in a request body or query parameter.
-   - Scope all queries and mutations for scans, findings, AI investigations, repair prompts, GitHub repository links, and repair history to `user_id`.
-
-3. **Supabase Postgres Row Level Security (RLS)**:
-   - Enable RLS on all user-owned tables in Supabase Postgres:
-   ```sql
-   ALTER TABLE public.scans ENABLE ROW LEVEL SECURITY;
-
-   CREATE POLICY "Users can manage their own scans"
-   ON public.scans
-   FOR ALL
-   USING (auth.uid() = user_id)
-   WITH CHECK (auth.uid() = user_id);
-   ```
-   - Apply equivalent `auth.uid() = user_id` policies to `findings`, `repairs`, `github_connections`, and `user_settings` tables.
-
-4. **CORS & Backend Secrets**:
-   - Restrict FastAPI CORS `allow_origins` to known frontend origins (`http://localhost:5173` in dev, production domain in prod).
-   - Keep `SUPABASE_SERVICE_ROLE_KEY`, Gemini API keys, and GitHub App private keys strictly on the backend.
+### Pending Backend Authentication & Authorization Tasks
+The backend team still needs to implement:
+1. **JWT Verification Middleware / Dependency**: Verify `Authorization: Bearer <access_token>` signatures against Supabase JWKS (`https://YOUR_PROJECT_ID.supabase.co/auth/v1/.well-known/jwks.json`) or JWT secret, validating `exp`, `aud == "authenticated"`, and `iss` on every protected FastAPI endpoint.
+2. **Per-User Resource Ownership**: Extract `user_id` strictly from the verified JWT `sub` claim and scope scans, findings, repairs, and repository records to `user_id` (a privileged `SUPABASE_SECRET_KEY` client bypasses RLS and must never substitute for per-user authorization).
+3. **Supabase Postgres Migration & RLS**: Migrate from local SQLite (`bughunter.db`) to Supabase Postgres with Row Level Security (`auth.uid() = user_id`) enabled on all user-owned tables.
+4. **Production CORS & Rate Limiting**: Update FastAPI CORS origins for production domains and enforce auth/API rate limits.

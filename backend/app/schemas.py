@@ -1,176 +1,272 @@
-from typing import Literal
+from typing import Any, Literal
 from pydantic import BaseModel, Field, HttpUrl
 
-TestingCategory = Literal[
-    "functional",
-    "ui_visual",
-    "security",
-    "accessibility",
-    "ai_investigation",
-]
-Severity = Literal["critical", "high", "medium", "low"]
+# Exact CHECK constraint enums matching PostgreSQL / Supabase schema
+
+ScanStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+ScanPageStatus = Literal["pending", "running", "tested", "skipped", "failed"]
+
+FindingCategory = Literal["functional", "visual", "security", "accessibility"]
+Severity = Literal["critical", "high", "medium", "low", "info"]
 FindingStatus = Literal[
     "open",
     "investigating",
-    "repair_ready",
-    "verified",
-    "dismissed",
+    "repair_suggested",
+    "resolved",
+    "false_positive",
 ]
-ScanStatus = Literal["queued", "running", "completed", "failed"]
-ModuleStatus = Literal["pending", "running", "completed", "failed"]
+
+InvestigationStatus = Literal["pending", "processing", "completed", "failed"]
+
+RepairMode = Literal["prompt", "github"]
 RepairStatus = Literal[
     "suggested",
     "awaiting_approval",
-    "applied_to_branch",
+    "approved",
+    "rejected",
+    "applied",
     "testing",
     "verified",
     "verification_failed",
-    "rejected",
+    "partially_verified",
+    "reverted",
 ]
+
 ViewportOption = Literal["desktop", "tablet", "mobile"]
 
 
-class ScanModuleProgress(BaseModel):
-    category: TestingCategory
-    label: str
-    status: ModuleStatus
-    progress: int = Field(ge=0, le=100)
-    summary: str
+# 1. PROFILES
+
+class ProfileResponse(BaseModel):
+    id: str
+    full_name: str | None = None
+    avatar_url: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ProfileUpdate(BaseModel):
+    full_name: str | None = Field(default=None, max_length=200)
+    avatar_url: str | None = Field(default=None, max_length=1000)
+
+
+# 2. SCANS
+
+class TestingModulesConfig(BaseModel):
+    functional: bool = True
+    visual: bool = True
+    security: bool = True
+    accessibility: bool = True
+    ai_investigation: bool = True
 
 
 class ScanCreate(BaseModel):
     website_url: HttpUrl
-    page_limit: int = Field(default=10, ge=1, le=100)
+    testing_modules: TestingModulesConfig = Field(default_factory=TestingModulesConfig)
+    scan_config: dict[str, Any] = Field(default_factory=dict)
+    authorized: bool = True
+    page_limit: int = Field(default=20, ge=1, le=100)
     crawl_depth: int = Field(default=2, ge=1, le=5)
-    viewports: list[ViewportOption] = Field(default_factory=lambda: ["desktop", "mobile"])
+    viewports: list[ViewportOption] = Field(
+        default_factory=lambda: ["desktop", "tablet", "mobile"]
+    )
     repo_full_name: str | None = None
     branch: str | None = None
 
 
 class ScanResponse(BaseModel):
     id: str
+    user_id: str
     website_url: str
-    website_domain: str
-    started_at: str
-    completed_at: str | None = None
-    pages_tested: int
-    pages_discovered: int
-    pages_skipped: int
-    page_limit: int
-    crawl_depth: int
-    viewports: list[ViewportOption]
-    issues_found: int
     status: ScanStatus
-    repo_full_name: str | None = None
-    branch: str | None = None
-    modules: list[ScanModuleProgress]
+    progress: int = Field(ge=0, le=100)
+    testing_modules: dict[str, bool]
+    scan_config: dict[str, Any]
+    authorized_at: str | None = None
+    pages_discovered: int
+    pages_tested: int
+    pages_skipped: int
+    total_issues: int
     error_message: str | None = None
+    created_at: str
+    started_at: str | None = None
+    completed_at: str | None = None
 
 
-class NetworkInfo(BaseModel):
-    method: str
-    url: str
-    status: int
-    duration_ms: int
+# 3. SCAN PAGES
+
+class ScanPageResponse(BaseModel):
+    id: str
+    scan_id: str
+    page_url: str
+    page_title: str | None = None
+    http_status: int | None = None
+    status: ScanPageStatus
+    load_time_ms: int | None = None
+    issues_count: int
+    tested_at: str | None = None
 
 
-class ConfirmedEvidence(BaseModel):
-    summary: str
-    console_logs: list[str] = Field(default_factory=list)
-    network_info: NetworkInfo | None = None
-    source_file: str | None = None
-    line_number: int | None = None
-
-
-class DiffLine(BaseModel):
-    type: Literal["context", "added", "removed"]
-    old_line: int | None = None
-    new_line: int | None = None
-    content: str
-
-
-class AIHypothesis(BaseModel):
-    status: Literal["completed", "pending", "needs_source"]
-    probable_cause: str
-    impact: str
-    recommended_solution: str
-    investigation_steps: list[str] = Field(default_factory=list)
-    suggested_code: str | None = None
-    file_path: str | None = None
-    diff_lines: list[DiffLine] | None = None
-    confidence_note: str
-
+# 4. FINDINGS
 
 class FindingResponse(BaseModel):
     id: str
     scan_id: str
-    title: str
-    category: TestingCategory
+    page_id: str | None = None
+    category: FindingCategory
     severity: Severity
-    page_url: str
-    confidence: int = Field(ge=0, le=100)
-    status: FindingStatus
-    detected_at: str
+    title: str
     description: str
-    confirmed_evidence: ConfirmedEvidence
-    ai_hypothesis: AIHypothesis
+    affected_url: str
+    element_selector: str | None = None
+    confidence: float | None = Field(default=None, ge=0, le=100)
+    status: FindingStatus
+    created_at: str
+    updated_at: str
+    latest_investigation: "AIInvestigationResponse | None" = None
 
 
 class FindingUpdate(BaseModel):
     status: FindingStatus | None = None
-    recommended_solution: str | None = None
+    element_selector: str | None = None
+
+
+# 5. AI INVESTIGATIONS
+
+class AIInvestigationCreate(BaseModel):
     probable_cause: str | None = None
+    impact: str | None = None
+    recommended_solution: str | None = None
+    repair_prompt: str | None = None
+    suggested_code: str | None = None
+    confidence: float | None = Field(default=None, ge=0, le=100)
+    model_name: str | None = None
+    status: InvestigationStatus = "completed"
 
 
-class RepairTimelineEvent(BaseModel):
-    timestamp: str
-    event: str
-    detail: str
+class AIInvestigationResponse(BaseModel):
+    id: str
+    finding_id: str
+    probable_cause: str | None = None
+    impact: str | None = None
+    recommended_solution: str | None = None
+    repair_prompt: str | None = None
+    suggested_code: str | None = None
+    confidence: float | None = None
+    model_name: str | None = None
+    status: InvestigationStatus
+    created_at: str
+
+
+# 6. REPOSITORIES
+
+class RepositoryCreate(BaseModel):
+    github_repo_id: int
+    owner: str = Field(min_length=1, max_length=200)
+    repo_name: str = Field(min_length=1, max_length=200)
+    repo_url: HttpUrl
+    default_branch: str = "main"
+    installation_id: int | None = None
+
+
+class RepositoryResponse(BaseModel):
+    id: str
+    user_id: str
+    github_repo_id: int
+    owner: str
+    repo_name: str
+    repo_url: str
+    default_branch: str | None = "main"
+    installation_id: int | None = None
+    connected_at: str
+
+
+# 7 & 8. REPAIRS & REPAIR HISTORY
+
+class RepairHistoryResponse(BaseModel):
+    id: str
+    repair_id: str
+    action: str
+    previous_status: str | None = None
+    new_status: str | None = None
+    verification_result: dict[str, Any] | list[Any] | None = None
+    performed_by: str | None = None
+    created_at: str
 
 
 class RepairCreate(BaseModel):
     finding_id: str
-    mode: Literal["prompt", "github"] = "prompt"
-    repository: str | None = None
-    original_branch: str | None = None
+    repository_id: str | None = None
+    repair_mode: RepairMode = "prompt"
+    base_branch: str | None = None
     repair_branch: str | None = None
-    file_path: str | None = None
-    prompt_text: str | None = None
+    patch_diff: str | None = None
+    files_changed: list[str] = Field(default_factory=list)
+    explanation: str | None = None
 
 
 class RepairUpdate(BaseModel):
     status: RepairStatus | None = None
-    verification_result: Literal["Passed", "Failed", "Pending", "Not Run"] | None = None
-    pr_url: str | None = None
-    timeline_note: str | None = None
+    base_commit_sha: str | None = None
+    repair_commit_sha: str | None = None
+    patch_diff: str | None = None
+    files_changed: list[str] | None = None
+    explanation: str | None = None
+    pull_request_url: str | None = None
+    verification_result: dict[str, Any] | None = None
+    action: str | None = None
 
 
 class RepairResponse(BaseModel):
     id: str
     finding_id: str
-    finding_title: str
-    mode: Literal["prompt", "github"]
-    repository: str | None = None
-    original_branch: str | None = None
+    repository_id: str | None = None
+    repair_mode: RepairMode
+    base_branch: str | None = None
     repair_branch: str | None = None
+    base_commit_sha: str | None = None
+    repair_commit_sha: str | None = None
+    patch_diff: str | None = None
+    files_changed: list[Any] = Field(default_factory=list)
+    explanation: str | None = None
+    status: RepairStatus
+    pull_request_url: str | None = None
+    created_at: str
+    approved_at: str | None = None
+    verified_at: str | None = None
+    finding_title: str | None = None
+    repository_name: str | None = None
+    history: list[RepairHistoryResponse] = Field(default_factory=list)
+
+
+# 9. USER SETTINGS
+
+class UserSettingsUpdate(BaseModel):
+    default_scan_config: dict[str, Any] | None = None
+    email_notifications: bool | None = None
+
+
+class UserSettingsResponse(BaseModel):
+    user_id: str
+    default_scan_config: dict[str, Any]
+    email_notifications: bool
     created_at: str
     updated_at: str
-    status: RepairStatus
-    verification_result: Literal["Passed", "Failed", "Pending", "Not Run"]
-    pr_url: str | None = None
-    file_path: str | None = None
-    diff_lines: list[DiffLine] | None = None
-    prompt_text: str | None = None
-    timeline: list[RepairTimelineEvent]
 
+
+# OVERVIEW AGGREGATE
 
 class OverviewStats(BaseModel):
     total_scans: int
     active_scans: int
     completed_scans: int
+    websites_tested: int
     total_findings: int
     open_findings: int
     critical_findings: int
     high_findings: int
     total_repairs: int
     verified_repairs: int
+
+
+FindingResponse.model_rebuild()

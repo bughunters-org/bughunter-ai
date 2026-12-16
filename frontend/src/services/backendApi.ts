@@ -1,103 +1,135 @@
+import { authService } from '@/services/authService';
 import {
-  DiffLine,
   Finding,
   FindingStatus,
+  GitHubRepository,
   RepairRecord,
   RepairStatus,
   Scan,
+  ScanModuleProgress,
   TestingCategory,
   ViewportOption,
 } from '@/types';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000').replace(
-  /\/$/,
-  ''
-);
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  'http://localhost:8000'
+).replace(/\/$/, '');
 
 interface ApiScan {
   id: string;
+  user_id: string;
   website_url: string;
-  website_domain: string;
-  started_at: string;
-  completed_at: string | null;
-  pages_tested: number;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  testing_modules: Record<string, boolean>;
+  scan_config: {
+    page_limit?: number;
+    crawl_depth?: number;
+    viewports?: ViewportOption[];
+    repo_full_name?: string;
+    branch?: string;
+  };
   pages_discovered: number;
+  pages_tested: number;
   pages_skipped: number;
-  page_limit: number;
-  crawl_depth: number;
-  viewports: ViewportOption[];
-  issues_found: number;
-  status: Scan['status'];
-  repo_full_name: string | null;
-  branch: string | null;
-  modules: Scan['modules'];
+  total_issues: number;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+interface ApiInvestigation {
+  id: string;
+  finding_id: string;
+  probable_cause: string | null;
+  impact: string | null;
+  recommended_solution: string | null;
+  repair_prompt: string | null;
+  suggested_code: string | null;
+  confidence: number | null;
+  model_name: string | null;
+  status: 'pending' | 'processing' | 'completed' | 'failed';
+  created_at: string;
 }
 
 interface ApiFinding {
   id: string;
   scan_id: string;
+  page_id: string | null;
+  category: 'functional' | 'visual' | 'security' | 'accessibility';
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
   title: string;
-  category: TestingCategory;
-  severity: Finding['severity'];
-  page_url: string;
-  confidence: number;
-  status: FindingStatus;
-  detected_at: string;
   description: string;
-  confirmed_evidence: {
-    summary: string;
-    console_logs: string[];
-    network_info: {
-      method: string;
-      url: string;
-      status: number;
-      duration_ms: number;
-    } | null;
-    source_file: string | null;
-    line_number: number | null;
-  };
-  ai_hypothesis: {
-    status: Finding['aiHypothesis']['status'];
-    probable_cause: string;
-    impact: string;
-    recommended_solution: string;
-    investigation_steps: string[];
-    suggested_code: string | null;
-    file_path: string | null;
-    diff_lines: Array<{
-      type: DiffLine['type'];
-      old_line: number | null;
-      new_line: number | null;
-      content: string;
-    }> | null;
-    confidence_note: string;
-  };
+  affected_url: string;
+  element_selector: string | null;
+  confidence: number | null;
+  status: 'open' | 'investigating' | 'repair_suggested' | 'resolved' | 'false_positive';
+  created_at: string;
+  updated_at: string;
+  latest_investigation: ApiInvestigation | null;
+}
+
+interface ApiRepairHistory {
+  id: string;
+  repair_id: string;
+  action: string;
+  previous_status: string | null;
+  new_status: string | null;
+  verification_result: Record<string, unknown> | null;
+  performed_by: string | null;
+  created_at: string;
 }
 
 interface ApiRepair {
   id: string;
   finding_id: string;
-  finding_title: string;
-  mode: RepairRecord['mode'];
-  repository: string | null;
-  original_branch: string | null;
+  repository_id: string | null;
+  repair_mode: 'prompt' | 'github';
+  base_branch: string | null;
   repair_branch: string | null;
+  patch_diff: string | null;
+  files_changed: string[];
+  explanation: string | null;
+  status:
+    | 'suggested'
+    | 'awaiting_approval'
+    | 'approved'
+    | 'rejected'
+    | 'applied'
+    | 'testing'
+    | 'verified'
+    | 'verification_failed'
+    | 'partially_verified'
+    | 'reverted';
+  pull_request_url: string | null;
   created_at: string;
-  updated_at: string;
-  status: RepairStatus;
-  verification_result: RepairRecord['verificationResult'];
-  pr_url: string | null;
-  file_path: string | null;
-  diff_lines: ApiFinding['ai_hypothesis']['diff_lines'];
-  prompt_text: string | null;
-  timeline: Array<{ timestamp: string; event: string; detail: string }>;
+  approved_at: string | null;
+  verified_at: string | null;
+  finding_title: string | null;
+  repository_name: string | null;
+  history: ApiRepairHistory[];
+}
+
+interface ApiRepository {
+  id: string;
+  user_id: string;
+  github_repo_id: number;
+  owner: string;
+  repo_name: string;
+  repo_url: string;
+  default_branch: string | null;
+  connected_at: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await authService.getAccessToken();
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
   });
@@ -115,104 +147,186 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+function mapModules(scan: ApiScan): ScanModuleProgress[] {
+  const modDefs: Array<{ key: string; category: TestingCategory; label: string }> = [
+    { key: 'functional', category: 'functional', label: 'Functional Testing' },
+    { key: 'visual', category: 'ui_visual', label: 'UI & Visual Testing' },
+    { key: 'security', category: 'security', label: 'Security Testing' },
+    { key: 'accessibility', category: 'accessibility', label: 'Accessibility Testing' },
+    { key: 'ai_investigation', category: 'ai_investigation', label: 'AI Investigation' },
+  ];
+
+  const moduleStatus: ScanModuleProgress['status'] =
+    scan.status === 'completed'
+      ? 'completed'
+      : scan.status === 'failed' || scan.status === 'cancelled'
+        ? 'failed'
+        : scan.status === 'running'
+          ? 'running'
+          : 'pending';
+
+  return modDefs
+    .filter((d) => scan.testing_modules[d.key] !== false)
+    .map((d) => ({
+      category: d.category,
+      label: d.label,
+      status: moduleStatus,
+      progress: scan.status === 'completed' ? 100 : scan.progress,
+      summary:
+        scan.status === 'completed'
+          ? `Completed across ${scan.pages_tested} page(s)`
+          : scan.status === 'failed'
+            ? scan.error_message || 'Scan failed'
+            : scan.status === 'cancelled'
+              ? 'Scan cancelled'
+              : `Analyzed ${scan.pages_tested} page(s)`,
+    }));
+}
+
 function mapScan(scan: ApiScan): Scan {
-  const startedAt = new Date(scan.started_at);
+  const startedRaw = scan.started_at ?? scan.created_at;
+  const startedDate = new Date(startedRaw);
+  let domain = scan.website_url;
+  try {
+    domain = new URL(scan.website_url).hostname;
+  } catch {
+    // keep raw string
+  }
+
   return {
     id: scan.id,
     websiteUrl: scan.website_url,
-    websiteDomain: scan.website_domain,
-    date: scan.started_at.slice(0, 10),
-    startedAt: Number.isNaN(startedAt.getTime())
-      ? scan.started_at
-      : startedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    websiteDomain: domain,
+    date: startedRaw.slice(0, 10),
+    startedAt: Number.isNaN(startedDate.getTime())
+      ? startedRaw
+      : startedDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     pagesTested: scan.pages_tested,
     pagesDiscovered: scan.pages_discovered,
     pagesSkipped: scan.pages_skipped,
-    pageLimit: scan.page_limit,
-    crawlDepth: scan.crawl_depth,
-    viewports: scan.viewports,
-    issuesFound: scan.issues_found,
-    status: scan.status,
-    repoFullName: scan.repo_full_name ?? undefined,
-    branch: scan.branch ?? undefined,
-    modules: scan.modules,
+    pageLimit: scan.scan_config.page_limit ?? 20,
+    crawlDepth: scan.scan_config.crawl_depth ?? 2,
+    viewports: scan.scan_config.viewports ?? ['desktop', 'tablet', 'mobile'],
+    issuesFound: scan.total_issues,
+    status: scan.status === 'cancelled' ? 'failed' : scan.status,
+    repoFullName: scan.scan_config.repo_full_name,
+    branch: scan.scan_config.branch,
+    modules: mapModules(scan),
   };
 }
 
-function mapDiffLines(
-  lines: ApiFinding['ai_hypothesis']['diff_lines']
-): DiffLine[] | undefined {
-  return lines?.map((line) => ({
-    type: line.type,
-    oldLine: line.old_line ?? undefined,
-    newLine: line.new_line ?? undefined,
-    content: line.content,
-  }));
+function toFrontendCategory(cat: ApiFinding['category']): TestingCategory {
+  return cat === 'visual' ? 'ui_visual' : cat;
+}
+
+function toFrontendFindingStatus(status: ApiFinding['status']): FindingStatus {
+  if (status === 'repair_suggested') return 'repair_ready';
+  if (status === 'resolved') return 'verified';
+  if (status === 'false_positive') return 'dismissed';
+  return status;
+}
+
+function toBackendFindingStatus(status: FindingStatus): ApiFinding['status'] {
+  if (status === 'repair_ready') return 'repair_suggested';
+  if (status === 'verified') return 'resolved';
+  if (status === 'dismissed') return 'false_positive';
+  return status;
 }
 
 function mapFinding(finding: ApiFinding): Finding {
+  const inv = finding.latest_investigation;
   return {
     id: finding.id,
     scanId: finding.scan_id,
     title: finding.title,
-    category: finding.category,
-    severity: finding.severity,
-    pageUrl: finding.page_url,
-    confidence: finding.confidence,
-    status: finding.status,
-    detectedAt: finding.detected_at,
+    category: toFrontendCategory(finding.category),
+    severity: finding.severity === 'info' ? 'low' : finding.severity,
+    pageUrl: finding.affected_url,
+    confidence: Math.round(finding.confidence ?? inv?.confidence ?? 0),
+    status: toFrontendFindingStatus(finding.status),
+    detectedAt: finding.created_at,
     description: finding.description,
     confirmedEvidence: {
-      summary: finding.confirmed_evidence.summary,
-      consoleLogs: finding.confirmed_evidence.console_logs,
-      networkInfo: finding.confirmed_evidence.network_info
-        ? {
-            method: finding.confirmed_evidence.network_info.method,
-            url: finding.confirmed_evidence.network_info.url,
-            status: finding.confirmed_evidence.network_info.status,
-            durationMs: finding.confirmed_evidence.network_info.duration_ms,
-          }
-        : undefined,
-      sourceFile: finding.confirmed_evidence.source_file ?? undefined,
-      lineNumber: finding.confirmed_evidence.line_number ?? undefined,
-      screenshotPlaceholderLabel: 'Screenshot capture is not available from the backend.',
+      summary: finding.description,
+      consoleLogs: finding.element_selector
+        ? [`Selector: ${finding.element_selector}`]
+        : [],
+      screenshotPlaceholderLabel: 'Screenshot capture is not stored in Supabase.',
     },
     aiHypothesis: {
-      status: finding.ai_hypothesis.status,
-      probableCause: finding.ai_hypothesis.probable_cause,
-      impact: finding.ai_hypothesis.impact,
-      recommendedSolution: finding.ai_hypothesis.recommended_solution,
-      investigationSteps: finding.ai_hypothesis.investigation_steps,
-      suggestedCode: finding.ai_hypothesis.suggested_code ?? undefined,
-      filePath: finding.ai_hypothesis.file_path ?? undefined,
-      diffLines: mapDiffLines(finding.ai_hypothesis.diff_lines),
-      confidenceNote: finding.ai_hypothesis.confidence_note,
+      status:
+        inv?.status === 'completed'
+          ? 'completed'
+          : inv?.status === 'failed'
+            ? 'needs_source'
+            : 'pending',
+      probableCause: inv?.probable_cause ?? 'AI investigation not generated yet.',
+      impact: inv?.impact ?? 'Review affected page and severity to assess user impact.',
+      recommendedSolution:
+        inv?.recommended_solution ?? 'Run AI investigation to generate repair guidance.',
+      investigationSteps: [`Inspected ${finding.affected_url}`],
+      suggestedCode: inv?.suggested_code ?? undefined,
+      confidenceNote: inv?.model_name
+        ? `Generated by ${inv.model_name}`
+        : 'Pending investigation.',
     },
   };
 }
 
+function toFrontendRepairStatus(status: ApiRepair['status']): RepairStatus {
+  if (status === 'approved' || status === 'applied') return 'applied_to_branch';
+  if (status === 'partially_verified') return 'testing';
+  if (status === 'reverted') return 'rejected';
+  return status;
+}
+
+function toBackendRepairStatus(status: RepairStatus): ApiRepair['status'] {
+  if (status === 'applied_to_branch') return 'applied';
+  return status;
+}
+
 function mapRepair(repair: ApiRepair): RepairRecord {
+  const verificationResult: RepairRecord['verificationResult'] =
+    repair.status === 'verified'
+      ? 'Passed'
+      : repair.status === 'verification_failed'
+        ? 'Failed'
+        : repair.status === 'testing' || repair.status === 'awaiting_approval'
+          ? 'Pending'
+          : 'Not Run';
+
   return {
     id: repair.id,
     findingId: repair.finding_id,
-    findingTitle: repair.finding_title,
-    mode: repair.mode,
-    repository: repair.repository ?? '',
-    originalBranch: repair.original_branch ?? '',
+    findingTitle: repair.finding_title ?? repair.finding_id,
+    mode: repair.repair_mode,
+    repository: repair.repository_name ?? '',
+    originalBranch: repair.base_branch ?? '',
     repairBranch: repair.repair_branch ?? '',
     date: repair.created_at.slice(0, 10),
-    status: repair.status,
-    verificationResult: repair.verification_result,
-    prUrl: repair.pr_url ?? undefined,
-    filePath: repair.file_path ?? undefined,
-    diffLines: mapDiffLines(repair.diff_lines),
-    promptText: repair.prompt_text ?? undefined,
-    timeline: repair.timeline.map((event) => ({
-      timestamp: event.timestamp,
-      label: event.event.split('_').join(' '),
-      detail: event.detail,
+    status: toFrontendRepairStatus(repair.status),
+    verificationResult,
+    prUrl: repair.pull_request_url ?? undefined,
+    filePath: repair.files_changed[0],
+    promptText: repair.explanation ?? undefined,
+    timeline: repair.history.map((h) => ({
+      timestamp: h.created_at,
+      label: h.action.split('_').join(' '),
+      detail: h.new_status ? `Status: ${h.new_status}` : h.action,
       completed: true,
     })),
+  };
+}
+
+function mapRepository(repo: ApiRepository): GitHubRepository {
+  return {
+    id: repo.id,
+    fullName: `${repo.owner}/${repo.repo_name}`,
+    defaultBranch: repo.default_branch ?? 'main',
+    branches: [repo.default_branch ?? 'main'],
+    lastConnected: repo.connected_at.slice(0, 10),
+    status: 'connected',
+    permissions: ['Read repository contents', 'Create repair branches', 'Open pull requests'],
   };
 }
 
@@ -228,6 +342,7 @@ export const backendApi = {
     viewports: ViewportOption[];
     repoFullName?: string;
     branch?: string;
+    testingModules?: Record<string, boolean>;
   }): Promise<Scan> {
     const scan = await request<ApiScan>('/api/scans', {
       method: 'POST',
@@ -238,6 +353,14 @@ export const backendApi = {
         viewports: input.viewports,
         repo_full_name: input.repoFullName,
         branch: input.branch,
+        authorized: true,
+        testing_modules: input.testingModules ?? {
+          functional: true,
+          visual: true,
+          security: true,
+          accessibility: true,
+          ai_investigation: true,
+        },
       }),
     });
     return mapScan(scan);
@@ -257,18 +380,45 @@ export const backendApi = {
 
   async updateFinding(
     findingId: string,
-    update: { status?: FindingStatus; recommendedSolution?: string; probableCause?: string }
+    update: { status?: FindingStatus }
   ): Promise<Finding> {
     return mapFinding(
       await request<ApiFinding>(`/api/findings/${encodeURIComponent(findingId)}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          status: update.status,
-          recommended_solution: update.recommendedSolution,
-          probable_cause: update.probableCause,
+          status: update.status ? toBackendFindingStatus(update.status) : undefined,
         }),
       })
     );
+  },
+
+  async createInvestigation(
+    findingId: string,
+    input: {
+      probableCause?: string;
+      impact?: string;
+      recommendedSolution?: string;
+      repairPrompt?: string;
+    }
+  ): Promise<ApiInvestigation> {
+    return request<ApiInvestigation>(
+      `/api/findings/${encodeURIComponent(findingId)}/investigations`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          probable_cause: input.probableCause,
+          impact: input.impact,
+          recommended_solution: input.recommendedSolution,
+          repair_prompt: input.repairPrompt,
+          model_name: 'bughunter-ai',
+          status: 'completed',
+        }),
+      }
+    );
+  },
+
+  async listRepositories(): Promise<GitHubRepository[]> {
+    return (await request<ApiRepository[]>('/api/repositories')).map(mapRepository);
   },
 
   async listRepairs(): Promise<RepairRecord[]> {
@@ -278,7 +428,7 @@ export const backendApi = {
   async createRepair(input: {
     findingId: string;
     mode: RepairRecord['mode'];
-    repository?: string;
+    repositoryId?: string;
     originalBranch?: string;
     repairBranch?: string;
     filePath?: string;
@@ -289,12 +439,12 @@ export const backendApi = {
         method: 'POST',
         body: JSON.stringify({
           finding_id: input.findingId,
-          mode: input.mode,
-          repository: input.repository,
-          original_branch: input.originalBranch,
+          repository_id: input.repositoryId,
+          repair_mode: input.mode,
+          base_branch: input.originalBranch,
           repair_branch: input.repairBranch,
-          file_path: input.filePath,
-          prompt_text: input.promptText,
+          files_changed: input.filePath ? [input.filePath] : [],
+          explanation: input.promptText,
         }),
       })
     );
@@ -304,7 +454,6 @@ export const backendApi = {
     repairId: string,
     update: {
       status?: RepairStatus;
-      verificationResult?: RepairRecord['verificationResult'];
       timelineNote?: string;
     }
   ): Promise<RepairRecord> {
@@ -312,9 +461,11 @@ export const backendApi = {
       await request<ApiRepair>(`/api/repairs/${encodeURIComponent(repairId)}`, {
         method: 'PATCH',
         body: JSON.stringify({
-          status: update.status,
-          verification_result: update.verificationResult,
-          timeline_note: update.timelineNote,
+          status: update.status ? toBackendRepairStatus(update.status) : undefined,
+          verification_result: update.verificationResult
+            ? { result: update.verificationResult }
+            : undefined,
+          action: update.timelineNote,
         }),
       })
     );
