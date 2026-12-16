@@ -21,7 +21,9 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { PrimaryButton } from '@/components/ui/Buttons';
+import { UserProfileDropdown } from '@/components/auth/UserProfileDropdown';
 import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/utils/format';
 
 interface NavItem {
@@ -65,6 +67,18 @@ export const AppLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, addToast } = useApp();
+  const { profile, signOut } = useAuth();
+
+  const displayName = profile?.fullName ?? user.name;
+  const displayEmail = profile?.email ?? user.email;
+  const displayInitials = profile?.initials ?? user.avatarInitials;
+
+  const handleSidebarSignOut = async () => {
+    setAccountMenuOpen(false);
+    await signOut();
+    addToast({ title: 'Signed out', description: 'Your session has ended.', variant: 'info' });
+    navigate('/login', { replace: true });
+  };
 
   const currentBreadcrumb = (() => {
     if (location.pathname.startsWith('/app/findings/')) return 'Finding Details';
@@ -184,12 +198,12 @@ export const AppLayout: React.FC = () => {
             )}
           >
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#DDF8F1] text-xs font-bold text-[#167F70]">
-              {user.avatarInitials}
+              {displayInitials}
             </div>
             {(!collapsed || isMobile) && (
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-[#172522]">{user.name}</p>
-                <p className="truncate text-[11px] text-[#687A76]">{user.email}</p>
+                <p className="truncate text-xs font-semibold text-[#172522]">{displayName}</p>
+                <p className="truncate text-[11px] text-[#687A76]">{displayEmail}</p>
               </div>
             )}
           </button>
@@ -197,12 +211,12 @@ export const AppLayout: React.FC = () => {
           {accountMenuOpen && (
             <div className="absolute bottom-14 left-0 z-30 w-52 rounded-2xl border border-[#E5EFEB] bg-white p-1.5 shadow-xl">
               <Link
-                to="/app/settings"
+                to="/app/settings?tab=profile"
                 onClick={() => setAccountMenuOpen(false)}
                 className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#172522] hover:bg-[#F6FCFA]"
               >
                 <Settings className="h-3.5 w-3.5 text-[#687A76]" />
-                Workspace Settings
+                Account Settings
               </Link>
               <Link
                 to="/"
@@ -212,14 +226,14 @@ export const AppLayout: React.FC = () => {
                 <ExternalLink className="h-3.5 w-3.5 text-[#687A76]" />
                 Public Website
               </Link>
-              <Link
-                to="/signin"
-                onClick={() => setAccountMenuOpen(false)}
-                className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#B4323B] hover:bg-[#FDF0F1]"
+              <button
+                type="button"
+                onClick={handleSidebarSignOut}
+                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#B4323B] hover:bg-[#FDF0F1]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Sign Out
-              </Link>
+              </button>
             </div>
           )}
         </div>
@@ -299,6 +313,8 @@ export const AppLayout: React.FC = () => {
                 <span className="sm:hidden">Scan</span>
               </PrimaryButton>
             </Link>
+
+            <UserProfileDropdown />
           </div>
         </header>
 

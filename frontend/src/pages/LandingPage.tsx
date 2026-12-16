@@ -32,6 +32,7 @@ import { FeatureCard } from '@/components/ui/Cards';
 import { StepTimeline, TimelineStep } from '@/components/ui/StepTimeline';
 import { LaptopMockup, MobileMockup } from '@/components/mockups/DeviceMockups';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
+import { useAuth } from '@/context/AuthContext';
 
 const TECH_STACK = [
   { name: 'Playwright', desc: 'Browser automation' },
@@ -78,6 +79,12 @@ const GITHUB_WORKFLOW_STAGES = [
 ];
 
 export const LandingPage: React.FC = () => {
+  const { isAuthenticated } = useAuth();
+  const firstScanTo = isAuthenticated
+    ? '/app/new-scan'
+    : '/signup?redirect=%2Fapp%2Fnew-scan';
+  const explorePlatformTo = isAuthenticated ? '/app' : '/login';
+
   return (
     <div className="min-h-screen bg-white text-[#172522]">
       <Navbar />
@@ -564,7 +571,7 @@ export const LandingPage: React.FC = () => {
                   investigate and repair.
                 </p>
                 <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
-                  <Link to="/app/new-scan" className="w-full sm:w-auto">
+                  <Link to={firstScanTo} className="w-full sm:w-auto">
                     <PrimaryButton
                       size="lg"
                       className="w-full sm:w-auto bg-[#172522] text-white hover:bg-[#243834] active:bg-[#101A18] shadow-md"
@@ -573,7 +580,7 @@ export const LandingPage: React.FC = () => {
                       <ArrowRight className="h-4 w-4" />
                     </PrimaryButton>
                   </Link>
-                  <Link to="/app" className="w-full sm:w-auto">
+                  <Link to={explorePlatformTo} className="w-full sm:w-auto">
                     <SecondaryButton size="lg" className="w-full sm:w-auto bg-white/95">
                       Explore the Platform
                     </SecondaryButton>

@@ -28,13 +28,13 @@ export const GitHubIntegrationPage: React.FC = () => {
         </p>
       </div>
 
-      {/* Explicit honesty notice */}
+      {/* Explicit honesty & separation notice */}
       <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
         <span>
-          <strong>OAuth Integration Status:</strong> Live GitHub App OAuth is not connected in this
-          standalone frontend build. Use the preview toggle below to inspect how connected
-          repositories and branch selectors behave.
+          <strong>Separate from GitHub Login:</strong> Signing into BugHunter AI with GitHub OAuth
+          verifies your identity only and never grants repository repair permissions. Repository
+          access is requested separately below when a GitHub App backend is connected.
         </span>
       </div>
 

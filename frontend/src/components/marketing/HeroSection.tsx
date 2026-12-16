@@ -4,11 +4,16 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Sparkles, ShieldCheck, GitPullRequest } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 import { LaptopMockup, MobileMockup } from '@/components/mockups/DeviceMockups';
+import { useAuth } from '@/context/AuthContext';
 
 export const HeroSection: React.FC = () => {
+  const { isAuthenticated } = useAuth();
   const scrollToFeatures = () => {
     document.querySelector('#features')?.scrollIntoView({ behavior: 'smooth' });
   };
+  const startTestingTo = isAuthenticated
+    ? '/app/new-scan'
+    : '/login?redirect=%2Fapp%2Fnew-scan';
 
   return (
     <section
@@ -57,7 +62,7 @@ export const HeroSection: React.FC = () => {
 
           {/* CTA Buttons */}
           <div className="mt-8 flex flex-col items-center justify-center gap-3.5 sm:flex-row">
-            <Link to="/app/new-scan" className="w-full sm:w-auto">
+            <Link to={startTestingTo} className="w-full sm:w-auto">
               <PrimaryButton size="lg" className="w-full sm:w-auto">
                 Start Testing
                 <ArrowRight className="h-4 w-4" />
