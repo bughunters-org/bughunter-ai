@@ -454,6 +454,7 @@ export const backendApi = {
     repairId: string,
     update: {
       status?: RepairStatus;
+      verificationResult?: RepairRecord['verificationResult'];
       timelineNote?: string;
     }
   ): Promise<RepairRecord> {
