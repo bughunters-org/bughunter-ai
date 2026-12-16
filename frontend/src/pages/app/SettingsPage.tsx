@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   User,
   Sparkles,
@@ -8,8 +9,10 @@ import {
   Shield,
   Check,
   KeyRound,
+  LogOut,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useAuth } from '@/context/AuthContext';
 import { PrimaryButton, SecondaryButton, DestructiveButton } from '@/components/ui/Buttons';
 import { cn } from '@/utils/format';
 
@@ -31,12 +34,31 @@ const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: strin
 ];
 
 export const SettingsPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const { user, updateUser, githubConnected, toggleGitHubConnection, addToast } = useApp();
-  const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
+  const { profile, session, updateProfile, requestPasswordReset, signOut } = useAuth();
 
-  // Profile state
-  const [name, setName] = useState(user.name);
-  const [email, setEmail] = useState(user.email);
+  const tabParam = searchParams.get('tab') as SettingsTab | null;
+  const validTab = TABS.some((t) => t.id === tabParam) ? (tabParam as SettingsTab) : 'profile';
+  const [activeTab, setActiveTab] = useState<SettingsTab>(validTab);
+
+  useEffect(() => {
+    if (tabParam && TABS.some((t) => t.id === tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
+
+  // Profile state synced from authenticated user
+  const [name, setName] = useState(profile?.fullName ?? user.name);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const email = profile?.email ?? user.email;
+
+  useEffect(() => {
+    if (profile?.fullName) {
+      setName(profile.fullName);
+    }
+  }, [profile?.fullName]);
 
   // AI provider state (never display stored keys)
   const [geminiModel, setGeminiModel] = useState('gemini-2.5-pro');
@@ -62,10 +84,40 @@ export const SettingsPage: React.FC = () => {
     verificationResults: true,
   });
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateUser({ name, email });
-    addToast({ title: 'Profile preferences updated', variant: 'success' });
+    if (!name.trim()) {
+      addToast({ title: 'Full name cannot be empty', variant: 'error' });
+      return;
+    }
+    setSavingProfile(true);
+    const res = await updateProfile(name.trim());
+    setSavingProfile(false);
+    if (res.error) {
+      addToast({ title: 'Could not update profile', description: res.error, variant: 'error' });
+      return;
+    }
+    updateUser({ name: name.trim() });
+    addToast({ title: 'Account profile updated', variant: 'success' });
+  };
+
+  const handleRequestPasswordReset = async () => {
+    if (!email) return;
+    const res = await requestPasswordReset(email);
+    if (res.error) {
+      addToast({ title: 'Unable to send reset email', description: res.error, variant: 'error' });
+      return;
+    }
+    addToast({
+      title: 'Password reset requested',
+      description: 'Check your inbox for a recovery link to update your password.',
+      variant: 'info',
+    });
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    navigate('/login', { replace: true });
   };
 
   const handleSaveApiKey = (e: React.FormEvent) => {
@@ -102,7 +154,10 @@ export const SettingsPage: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setSearchParams({ tab: tab.id });
+                }}
                 className={cn(
                   'flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition-colors',
                   activeTab === tab.id
@@ -122,23 +177,42 @@ export const SettingsPage: React.FC = () => {
           {activeTab === 'profile' && (
             <form onSubmit={handleSaveProfile} className="space-y-5 max-w-lg">
               <div>
-                <h2 className="font-display text-lg font-semibold text-[#172522]">Profile</h2>
-                <p className="text-xs text-[#687A76]">Update your developer workspace identity.</p>
+                <h2 className="font-display text-lg font-semibold text-[#172522]">
+                  Account Management &amp; Profile
+                </h2>
+                <p className="text-xs text-[#687A76]">
+                  Update your profile name and review your authenticated BugHunter AI identity.
+                </p>
               </div>
 
               <div className="flex items-center gap-4">
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#DDF8F1] text-base font-bold text-[#167F70]">
-                  {user.avatarInitials}
-                </div>
+                {profile?.avatarUrl ? (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={profile.fullName}
+                    className="h-14 w-14 rounded-2xl object-cover border border-[#E5EFEB]"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#DDF8F1] text-base font-bold text-[#167F70]">
+                    {profile?.initials ?? user.avatarInitials}
+                  </div>
+                )}
                 <div>
-                  <p className="text-sm font-medium text-[#172522]">Profile Picture</p>
-                  <p className="text-xs text-[#687A76]">Initials avatar used in demo preview</p>
+                  <p className="text-sm font-medium text-[#172522]">
+                    {profile?.fullName ?? user.name}
+                  </p>
+                  <p className="text-xs text-[#687A76] capitalize">
+                    Signed in via {profile?.provider ?? 'email'}
+                  </p>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#172522]">Name</label>
+                <label htmlFor="settings-fullname" className="block text-xs font-medium text-[#172522]">
+                  Full Name
+                </label>
                 <input
+                  id="settings-fullname"
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -147,18 +221,34 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#172522]">Email</label>
+                <label htmlFor="settings-email" className="block text-xs font-medium text-[#172522]">
+                  Email Address
+                </label>
                 <input
+                  id="settings-email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5EFEB] px-3.5 text-sm focus:border-[#5ED6C1] focus:outline-none"
+                  readOnly
+                  className="mt-1.5 h-10 w-full rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] px-3.5 text-sm text-[#687A76] cursor-not-allowed"
                 />
+                <p className="mt-1 text-[11px] text-[#687A76]">
+                  Primary account email is managed through your Supabase Auth identity.
+                </p>
               </div>
 
-              <PrimaryButton type="submit" size="sm" pill={false}>
-                Save Profile
-              </PrimaryButton>
+              <div className="flex flex-wrap items-center gap-3">
+                <PrimaryButton type="submit" size="sm" pill={false} loading={savingProfile}>
+                  Save Profile
+                </PrimaryButton>
+                <SecondaryButton
+                  type="button"
+                  size="sm"
+                  pill={false}
+                  onClick={handleRequestPasswordReset}
+                >
+                  Reset Password
+                </SecondaryButton>
+              </div>
             </form>
           )}
 
@@ -408,47 +498,55 @@ export const SettingsPage: React.FC = () => {
           {activeTab === 'security' && (
             <div className="space-y-4 max-w-xl">
               <div>
-                <h2 className="font-display text-lg font-semibold text-[#172522]">Security</h2>
+                <h2 className="font-display text-lg font-semibold text-[#172522]">
+                  Security &amp; Session Management
+                </h2>
                 <p className="text-xs text-[#687A76]">
-                  Review active sessions, authorization rules, and permission boundaries.
+                  Review active authentication session details, password recovery, and least-privilege
+                  boundaries.
                 </p>
               </div>
 
               <div className="rounded-xl border border-[#E5EFEB] p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-[#172522]">Current Browser Session</span>
+                  <span className="text-sm font-semibold text-[#172522]">
+                    Authenticated Session
+                  </span>
                   <span className="rounded-full bg-[#EDF9F4] px-2.5 py-0.5 text-[11px] font-medium text-[#167F70]">
-                    Active
+                    {session ? 'Active' : 'Inactive'}
                   </span>
                 </div>
                 <p className="text-xs text-[#687A76]">
-                  Local frontend preview session · No persistent server token stored
+                  Provider: <strong className="capitalize text-[#172522]">{profile?.provider ?? 'email'}</strong>
+                  {session?.expires_at
+                    ? ` · Token expires ${new Date(session.expires_at * 1000).toLocaleString()}`
+                    : ''}
                 </p>
               </div>
 
               <div className="rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] p-4 space-y-2">
                 <p className="text-xs font-semibold text-[#172522]">Permission Safeguards</p>
                 <ul className="space-y-1.5 text-xs text-[#687A76]">
-                  <li>• Every scan requires explicit target authorization confirmation.</li>
-                  <li>• Repairs always target an isolated branch and require developer approval.</li>
-                  <li>• API credentials are never surfaced in client state or logs.</li>
+                  <li>• GitHub OAuth sign-in is strictly identity-only and grants zero repository write access.</li>
+                  <li>• Repository repairs require separate GitHub Integration setup and explicit approval.</li>
+                  <li>• Backend FastAPI endpoints must verify Supabase JWTs and enforce RLS ownership.</li>
                 </ul>
               </div>
 
-              <SecondaryButton
-                type="button"
-                size="sm"
-                pill={false}
-                onClick={() =>
-                  addToast({
-                    title: 'Session check complete',
-                    description: 'No external sessions connected in preview mode.',
-                    variant: 'info',
-                  })
-                }
-              >
-                Verify Active Sessions
-              </SecondaryButton>
+              <div className="flex flex-wrap items-center gap-3">
+                <SecondaryButton
+                  type="button"
+                  size="sm"
+                  pill={false}
+                  onClick={handleRequestPasswordReset}
+                >
+                  Send Password Reset Email
+                </SecondaryButton>
+                <DestructiveButton type="button" size="sm" onClick={handleSignOut}>
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </DestructiveButton>
+              </div>
             </div>
           )}
         </div>

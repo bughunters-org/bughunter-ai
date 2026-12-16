@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, X, ArrowRight } from 'lucide-react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
 import { PrimaryButton } from '@/components/ui/Buttons';
+import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/utils/format';
 
 const NAV_LINKS = [
@@ -19,6 +20,7 @@ export const Navbar: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);
@@ -71,18 +73,29 @@ export const Navbar: React.FC = () => {
 
         {/* Desktop Actions */}
         <div className="hidden lg:flex items-center gap-3">
-          <Link
-            to="/signin"
-            className="px-3.5 py-2 text-sm font-medium text-[#172522] transition-colors hover:text-[#167F70]"
-          >
-            Sign In
-          </Link>
-          <Link to="/app">
-            <PrimaryButton size="sm" className="px-5 py-2.5">
-              Get Started
-              <ArrowRight className="h-4 w-4" />
-            </PrimaryButton>
-          </Link>
+          {isAuthenticated ? (
+            <Link to="/app">
+              <PrimaryButton size="sm" className="px-5 py-2.5">
+                Workspace
+                <ArrowRight className="h-4 w-4" />
+              </PrimaryButton>
+            </Link>
+          ) : (
+            <>
+              <Link
+                to="/login"
+                className="px-3.5 py-2 text-sm font-medium text-[#172522] transition-colors hover:text-[#167F70]"
+              >
+                Sign In
+              </Link>
+              <Link to="/signup">
+                <PrimaryButton size="sm" className="px-5 py-2.5">
+                  Get Started
+                  <ArrowRight className="h-4 w-4" />
+                </PrimaryButton>
+              </Link>
+            </>
+          )}
         </div>
 
         {/* Mobile Menu Trigger */}
@@ -113,16 +126,24 @@ export const Navbar: React.FC = () => {
             ))}
           </nav>
           <div className="mt-4 flex flex-col gap-2.5 border-t border-[#E5EFEB] pt-4">
-            <Link
-              to="/signin"
-              onClick={() => setMobileOpen(false)}
-              className="w-full rounded-full border border-[#E5EFEB] py-2.5 text-center text-sm font-medium text-[#172522]"
-            >
-              Sign In
-            </Link>
-            <Link to="/app" onClick={() => setMobileOpen(false)}>
-              <PrimaryButton className="w-full justify-center">Get Started</PrimaryButton>
-            </Link>
+            {isAuthenticated ? (
+              <Link to="/app" onClick={() => setMobileOpen(false)}>
+                <PrimaryButton className="w-full justify-center">Workspace</PrimaryButton>
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className="w-full rounded-full border border-[#E5EFEB] py-2.5 text-center text-sm font-medium text-[#172522]"
+                >
+                  Sign In
+                </Link>
+                <Link to="/signup" onClick={() => setMobileOpen(false)}>
+                  <PrimaryButton className="w-full justify-center">Get Started</PrimaryButton>
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
