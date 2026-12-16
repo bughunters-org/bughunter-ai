@@ -1,0 +1,17 @@
+[tool.poetry]
+name = "bughunter-ai-backend"
+version = "0.1.0"
+description = "FastAPI backend for BugHunter AI"
+authors = ["BugHunter AI"]
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+fastapi = "^0.115.0"
+uvicorn = { extras = ["standard"], version = "^0.30.0" }
+pydantic = "^2.0.0"
+httpx = "^0.29.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
