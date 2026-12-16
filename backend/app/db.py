@@ -32,8 +32,14 @@ from .schemas import (
 from .supabase_client import get_supabase_client
 
 
+<<<<<<< HEAD
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+=======
+def get_db_path() -> Path:
+    env_path = os.getenv("DATABASE_URL")
+    return Path(env_path) if env_path else DEFAULT_DB_PATH
+>>>>>>> b6f7baf8a3af274ee5643b1e3cc4fa302b453ca0
 
 
 def require_supabase_client() -> Client:

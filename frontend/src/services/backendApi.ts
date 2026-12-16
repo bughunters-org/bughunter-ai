@@ -93,16 +93,16 @@ interface ApiRepair {
   files_changed: string[];
   explanation: string | null;
   status:
-    | 'suggested'
-    | 'awaiting_approval'
-    | 'approved'
-    | 'rejected'
-    | 'applied'
-    | 'testing'
-    | 'verified'
-    | 'verification_failed'
-    | 'partially_verified'
-    | 'reverted';
+  | 'suggested'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'rejected'
+  | 'applied'
+  | 'testing'
+  | 'verified'
+  | 'verification_failed'
+  | 'partially_verified'
+  | 'reverted';
   pull_request_url: string | null;
   created_at: string;
   approved_at: string | null;
