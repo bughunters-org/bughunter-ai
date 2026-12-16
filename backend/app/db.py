@@ -8,7 +8,7 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "bughunter.db"
 
 
 def get_db_path() -> Path:
-    env_path = os.getenv("BUGHUNTER_DB_PATH")
+    env_path = os.getenv("DATABASE_URL")
     return Path(env_path) if env_path else DEFAULT_DB_PATH
 
 
