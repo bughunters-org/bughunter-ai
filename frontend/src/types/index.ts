@@ -1,0 +1,171 @@
+export type TestingCategory =
+  | 'functional'
+  | 'ui_visual'
+  | 'security'
+  | 'accessibility'
+  | 'ai_investigation';
+
+export type Severity = 'critical' | 'high' | 'medium' | 'low';
+
+export type FindingStatus =
+  | 'open'
+  | 'investigating'
+  | 'repair_ready'
+  | 'verified'
+  | 'dismissed';
+
+export type ScanStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+export type ModuleStatus = 'pending' | 'running' | 'completed' | 'failed';
+
+export type RepairStatus =
+  | 'suggested'
+  | 'awaiting_approval'
+  | 'applied_to_branch'
+  | 'testing'
+  | 'verified'
+  | 'verification_failed'
+  | 'rejected';
+
+export type ViewportOption = 'desktop' | 'tablet' | 'mobile';
+
+export interface ScanModuleProgress {
+  category: TestingCategory;
+  label: string;
+  status: ModuleStatus;
+  progress: number;
+  summary: string;
+}
+
+export interface Scan {
+  id: string;
+  websiteUrl: string;
+  websiteDomain: string;
+  date: string;
+  startedAt: string;
+  pagesTested: number;
+  pagesDiscovered: number;
+  pagesSkipped: number;
+  pageLimit: number;
+  crawlDepth: number;
+  viewports: ViewportOption[];
+  issuesFound: number;
+  status: ScanStatus;
+  repoFullName?: string;
+  branch?: string;
+  modules: ScanModuleProgress[];
+  isSample?: boolean;
+}
+
+export interface DiffLine {
+  type: 'context' | 'added' | 'removed';
+  oldLine?: number;
+  newLine?: number;
+  content: string;
+}
+
+export interface Finding {
+  id: string;
+  scanId: string;
+  title: string;
+  category: TestingCategory;
+  severity: Severity;
+  pageUrl: string;
+  confidence: number;
+  status: FindingStatus;
+  detectedAt: string;
+  description: string;
+  confirmedEvidence: {
+    summary: string;
+    consoleLogs: string[];
+    networkInfo?: {
+      method: string;
+      url: string;
+      status: number;
+      durationMs: number;
+    };
+    sourceFile?: string;
+    lineNumber?: number;
+    screenshotPlaceholderLabel: string;
+  };
+  aiHypothesis: {
+    status: 'completed' | 'pending' | 'needs_source';
+    probableCause: string;
+    impact: string;
+    recommendedSolution: string;
+    investigationSteps: string[];
+    suggestedCode?: string;
+    filePath?: string;
+    diffLines?: DiffLine[];
+    confidenceNote: string;
+  };
+  isSample?: boolean;
+}
+
+export interface RepairRecord {
+  id: string;
+  findingId: string;
+  findingTitle: string;
+  mode: 'prompt' | 'github';
+  repository: string;
+  originalBranch: string;
+  repairBranch: string;
+  date: string;
+  status: RepairStatus;
+  verificationResult: 'Passed' | 'Failed' | 'Pending' | 'Not Run';
+  prUrl?: string;
+  filePath?: string;
+  diffLines?: DiffLine[];
+  promptText?: string;
+  timeline: {
+    timestamp: string;
+    label: string;
+    detail: string;
+    completed: boolean;
+  }[];
+  testResults?: {
+    suite: string;
+    passed: number;
+    failed: number;
+    duration: string;
+  }[];
+  isSample?: boolean;
+}
+
+export interface GitHubRepository {
+  id: string;
+  fullName: string;
+  defaultBranch: string;
+  branches: string[];
+  lastConnected: string;
+  status: 'connected' | 'disconnected' | 'sync_needed';
+  permissions: string[];
+}
+
+export interface ActivityEvent {
+  id: string;
+  type:
+    | 'scan_completed'
+    | 'finding_detected'
+    | 'ai_investigation_completed'
+    | 'repair_approved'
+    | 'verification_completed';
+  title: string;
+  description: string;
+  timestamp: string;
+  targetId?: string;
+}
+
+export interface UserProfile {
+  name: string;
+  email: string;
+  role: string;
+  avatarInitials: string;
+}
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  description?: string;
+  variant: 'success' | 'info' | 'warning' | 'error';
+}
