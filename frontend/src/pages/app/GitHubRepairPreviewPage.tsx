@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   GitBranch,
   CheckCircle2,
   XCircle,
@@ -83,6 +84,13 @@ export const GitHubRepairPreviewPage: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
+          <Link
+            to="/app/repairs"
+            className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-[#687A76] hover:text-[#172522]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Repair History
+          </Link>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#172522]">
             Review your proposed repair.
           </h1>

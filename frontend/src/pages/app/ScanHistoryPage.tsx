@@ -8,13 +8,11 @@ import { PrimaryButton } from '@/components/ui/Buttons';
 import { EmptyState } from '@/components/ui/EmptyState';
 
 export const ScanHistoryPage: React.FC = () => {
-  const { scans, findings } = useApp();
+  const { scans } = useApp();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [targetFilter, setTargetFilter] = useState('all');
-  const [dateFilter, setDateFilter] = useState('all');
-  const [severityFilter, setSeverityFilter] = useState('all');
   const [page, setPage] = useState(1);
   const pageSize = 5;
 
@@ -27,13 +25,6 @@ export const ScanHistoryPage: React.FC = () => {
     return scans.filter((scan) => {
       if (statusFilter !== 'all' && scan.status !== statusFilter) return false;
       if (targetFilter !== 'all' && scan.websiteDomain !== targetFilter) return false;
-      if (dateFilter !== 'all' && scan.date !== dateFilter) return false;
-      if (severityFilter !== 'all') {
-        const hasMatch = findings.some(
-          (f) => f.scanId === scan.id && f.severity === severityFilter
-        );
-        if (!hasMatch) return false;
-      }
       if (search.trim()) {
         const q = search.toLowerCase();
         if (
@@ -45,7 +36,7 @@ export const ScanHistoryPage: React.FC = () => {
       }
       return true;
     });
-  }, [scans, findings, statusFilter, targetFilter, dateFilter, severityFilter, search]);
+  }, [scans, statusFilter, targetFilter, search]);
 
   const totalPages = Math.max(1, Math.ceil(filteredScans.length / pageSize));
   const paginated = filteredScans.slice((page - 1) * pageSize, page * pageSize);
@@ -108,36 +99,6 @@ export const ScanHistoryPage: React.FC = () => {
               { label: 'Completed', value: 'completed' },
               { label: 'Running', value: 'running' },
               { label: 'Failed', value: 'failed' },
-            ]}
-          />
-          <FilterDropdown
-            label="Date"
-            value={dateFilter}
-            onChange={(v) => {
-              setDateFilter(v);
-              setPage(1);
-            }}
-            options={[
-              { label: 'All dates', value: 'all' },
-              ...Array.from(new Set(scans.map((s) => s.date))).map((d) => ({
-                label: d,
-                value: d,
-              })),
-            ]}
-          />
-          <FilterDropdown
-            label="Severity"
-            value={severityFilter}
-            onChange={(v) => {
-              setSeverityFilter(v);
-              setPage(1);
-            }}
-            options={[
-              { label: 'All', value: 'all' },
-              { label: 'Critical', value: 'critical' },
-              { label: 'High', value: 'high' },
-              { label: 'Medium', value: 'medium' },
-              { label: 'Low', value: 'low' },
             ]}
           />
         </div>
