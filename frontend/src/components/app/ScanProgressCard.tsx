@@ -4,22 +4,14 @@ import {
   CircleDot,
   Clock,
   AlertCircle,
-  MousePointerClick,
   PanelsTopLeft,
-  ShieldCheck,
-  Accessibility,
-  BrainCircuit,
 } from 'lucide-react';
 import { ScanModuleProgress, TestingCategory } from '@/types';
 import { StatusBadge } from '@/components/ui/Badges';
 import { cn } from '@/utils/format';
 
 const MODULE_ICONS: Record<TestingCategory, React.FC<{ className?: string }>> = {
-  functional: MousePointerClick,
   ui_visual: PanelsTopLeft,
-  security: ShieldCheck,
-  accessibility: Accessibility,
-  ai_investigation: BrainCircuit,
 };
 
 export const ScanProgressCard: React.FC<{ module: ScanModuleProgress }> = ({ module }) => {
@@ -37,7 +29,9 @@ export const ScanProgressCard: React.FC<{ module: ScanModuleProgress }> = ({ mod
     <div
       className={cn(
         'rounded-[18px] border p-4 transition-all',
-        module.status === 'running'
+        !module.enabled
+          ? 'border-[#E5EFEB] bg-[#F4F7F6] opacity-60'
+          : module.status === 'running'
           ? 'border-[#5ED6C1] bg-[#F6FCFA]'
           : module.status === 'failed'
             ? 'border-[#F6CED1] bg-[#FDF9F9]'
@@ -55,8 +49,16 @@ export const ScanProgressCard: React.FC<{ module: ScanModuleProgress }> = ({ mod
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          {statusIcon()}
-          <StatusBadge status={module.status} />
+          {module.enabled ? (
+            <>
+              {statusIcon()}
+              <StatusBadge status={module.status} />
+            </>
+          ) : (
+            <span className="rounded-full border border-[#E5EFEB] bg-white px-2 py-0.5 text-[10px] font-medium text-[#687A76]">
+              Not running
+            </span>
+          )}
         </div>
       </div>
 

@@ -32,7 +32,6 @@ interface AppContextValue {
   cancelScan: (scanId: string) => Promise<void>;
   deleteScan: (scanId: string) => Promise<void>;
   updateFindingStatus: (findingId: string, status: FindingStatus) => void;
-  regenerateInvestigation: (findingId: string) => void;
   updateRepairStatus: (
     repairId: string,
     status: RepairStatus,
@@ -86,6 +85,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [githubConnected, setGithubConnected] = useState<boolean>(false);
   const backendErrorShown = useRef(false);
+  const backendRefreshInFlight = useRef(false);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id));
@@ -100,6 +100,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [dismissToast]
   );
 
+  const reportBackendError = useCallback(
+    (error: unknown) => {
+      if (backendErrorShown.current) return;
+      addToast({
+        title: 'Could not load workspace data',
+        description: getErrorMessage(error),
+        variant: 'error',
+      });
+      backendErrorShown.current = true;
+    },
+    [addToast]
+  );
+
   const refreshBackendData = useCallback(async () => {
     if (!isAuthenticated) {
       setScans([]);
@@ -109,6 +122,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setUserSettings(null);
       return;
     }
+    if (backendRefreshInFlight.current) return;
+    backendRefreshInFlight.current = true;
 
     try {
       const [nextScans, nextFindings, nextRepairs, nextRepos, nextSettings] = await Promise.all([
@@ -126,28 +141,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setGithubConnected(nextRepos.length > 0);
       backendErrorShown.current = false;
     } catch (error) {
-      if (!backendErrorShown.current) {
-        addToast({
-          title: 'Could not load workspace data',
-          description: getErrorMessage(error),
-          variant: 'error',
-        });
-        backendErrorShown.current = true;
-      }
+      reportBackendError(error);
+    } finally {
+      backendRefreshInFlight.current = false;
     }
-  }, [addToast, isAuthenticated]);
+  }, [isAuthenticated, reportBackendError]);
+
+  const refreshActiveScanData = useCallback(async () => {
+    if (!isAuthenticated || backendRefreshInFlight.current) return;
+    backendRefreshInFlight.current = true;
+
+    try {
+      const [nextScans, nextFindings] = await Promise.all([
+        backendApi.listScans(),
+        backendApi.listFindings(),
+      ]);
+      setScans(nextScans);
+      setFindings(nextFindings);
+      backendErrorShown.current = false;
+    } catch (error) {
+      reportBackendError(error);
+    } finally {
+      backendRefreshInFlight.current = false;
+    }
+  }, [isAuthenticated, reportBackendError]);
 
   useEffect(() => {
     void refreshBackendData();
   }, [refreshBackendData]);
 
+  const hasActiveScans = scans.some(
+    (scan) => scan.status === 'queued' || scan.status === 'running'
+  );
+
   useEffect(() => {
-    if (!scans.some((scan) => scan.status === 'queued' || scan.status === 'running')) return;
+    if (!isAuthenticated || !hasActiveScans) return;
     const timer = window.setInterval(() => {
-      void refreshBackendData();
+      void refreshActiveScanData();
     }, 3000);
     return () => window.clearInterval(timer);
-  }, [scans, refreshBackendData]);
+  }, [hasActiveScans, isAuthenticated, refreshActiveScanData]);
 
   useEffect(() => {
     setUser(toUserProfile(profile));
@@ -216,28 +249,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (error) {
         addToast({
           title: 'Could not update finding',
-          description: getErrorMessage(error),
-          variant: 'error',
-        });
-      }
-    },
-    [addToast]
-  );
-
-  const regenerateInvestigation = useCallback(
-    async (findingId: string) => {
-      try {
-        await backendApi.createInvestigation(findingId);
-        const finding = await backendApi.getFinding(findingId);
-        setFindings((prev) => prev.map((item) => (item.id === findingId ? finding : item)));
-        addToast({
-          title: 'AI Investigation complete',
-          description: 'Fresh AI root-cause analysis has been generated and saved.',
-          variant: 'success',
-        });
-      } catch (error) {
-        addToast({
-          title: 'Could not run AI investigation',
           description: getErrorMessage(error),
           variant: 'error',
         });
@@ -494,7 +505,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelScan,
         deleteScan,
         updateFindingStatus,
-        regenerateInvestigation,
         updateRepairStatus,
         createRepairFromFinding,
         connectRepository,

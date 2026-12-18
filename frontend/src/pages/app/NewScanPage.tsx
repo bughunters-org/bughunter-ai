@@ -9,11 +9,7 @@ import {
   Monitor,
   Tablet,
   Smartphone,
-  MousePointerClick,
   PanelsTopLeft,
-  ShieldCheck,
-  Accessibility,
-  Sparkles,
   Play,
   AlertCircle,
   Check,
@@ -135,20 +131,12 @@ const VIEWPORT_OPTIONS: {
 ];
 
 const CORE_MODULES_CONFIG: {
-  id: Exclude<TestingCategory, 'ai_investigation'>;
+  id: TestingCategory;
   title: string;
   description: string;
   technicalDetails: string;
   icon: LucideIcon;
 }[] = [
-  {
-    id: 'functional',
-    title: 'Functional Testing',
-    description: 'Check broken links, HTTP errors, slow responses and unavailable resources.',
-    technicalDetails:
-      'Crawls linked pages and checks HTTP status codes, response latency, and unavailable same-origin source assets.',
-    icon: MousePointerClick,
-  },
   {
     id: 'ui_visual',
     title: 'UI & Visual Testing',
@@ -156,23 +144,6 @@ const CORE_MODULES_CONFIG: {
     technicalDetails:
       'Website scans render pages in headless Chromium at each selected device size, check horizontal overflow and off-screen controls, capture screenshots, and compare them with the latest completed scan. Screenshots are retained for the first 10 pages. GitHub and uploaded projects receive static source checks only.',
     icon: PanelsTopLeft,
-  },
-  {
-    id: 'security',
-    title: 'Security Testing',
-    description: 'Inspect security headers and common security configuration issues.',
-    technicalDetails:
-      'Passively inspects HTTP security headers, HTML resources, and source-code patterns. No exploit payloads are sent.',
-    icon: ShieldCheck,
-  },
-  {
-    id: 'accessibility',
-    title: 'Accessibility Testing',
-    description:
-      'Check page titles, image descriptions, form labels and other supported accessibility requirements.',
-    technicalDetails:
-      'Inspects HTML document titles, language attributes, image alternative text, and form control accessible names.',
-    icon: Accessibility,
   },
 ];
 
@@ -218,13 +189,7 @@ export const NewScanPage: React.FC = () => {
       ? userSettings.defaultScanConfig.viewports
       : ['desktop', 'tablet', 'mobile']
   );
-  const [selectedModules, setSelectedModules] = useState<TestingCategory[]>(
-    userSettings?.defaultScanConfig.modules?.length
-      ? (userSettings.defaultScanConfig.modules.filter((m) =>
-          ['functional', 'ui_visual', 'security', 'accessibility', 'ai_investigation'].includes(m)
-        ) as TestingCategory[])
-      : ['functional', 'ui_visual', 'security', 'accessibility', 'ai_investigation']
-  );
+  const [selectedModules, setSelectedModules] = useState<TestingCategory[]>(['ui_visual']);
   const [authorized, setAuthorized] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [compressing, setCompressing] = useState(false);
@@ -298,11 +263,7 @@ export const NewScanPage: React.FC = () => {
         crawlDepth,
         viewports,
         testingModules: {
-          functional: selectedModules.includes('functional'),
           visual: selectedModules.includes('ui_visual'),
-          security: selectedModules.includes('security'),
-          accessibility: selectedModules.includes('accessibility'),
-          ai_investigation: selectedModules.includes('ai_investigation'),
         },
       };
 
@@ -372,7 +333,6 @@ export const NewScanPage: React.FC = () => {
   const activeCoreModules = CORE_MODULES_CONFIG.filter((mod) =>
     selectedModules.includes(mod.id)
   );
-  const aiInvestigationEnabled = selectedModules.includes('ai_investigation');
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -922,8 +882,8 @@ export const NewScanPage: React.FC = () => {
               03 — Select testing modules
             </span>
 
-            {/* 2x2 Core Testing Modules Grid */}
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* UI & Visual Testing Module */}
+            <div className="grid grid-cols-1 gap-3">
               {CORE_MODULES_CONFIG.map((mod) => {
                 const Icon = mod.icon;
                 const active = selectedModules.includes(mod.id);
@@ -952,7 +912,9 @@ export const NewScanPage: React.FC = () => {
                         <div
                           className={cn(
                             'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors',
-                            active ? 'bg-[#DDF8F1] text-[#167F70]' : 'bg-[#F6FCFA] text-[#687A76]'
+                            active
+                              ? 'bg-[#DDF8F1] text-[#167F70]'
+                              : 'bg-[#F6FCFA] text-[#687A76]'
                           )}
                         >
                           <Icon className="h-4 w-4" aria-hidden="true" />
@@ -991,73 +953,6 @@ export const NewScanPage: React.FC = () => {
               })}
             </div>
 
-            {/* Distinct Optional AI Investigation Card */}
-            <div
-              className={cn(
-                'relative rounded-xl border p-4 transition-all duration-150',
-                aiInvestigationEnabled
-                  ? 'border-[#5ED6C1] bg-[#EDFBF7]/75 shadow-[0_2px_10px_rgba(94,214,193,0.12)]'
-                  : 'border-[#E5EFEB] bg-[#FAFDFC] hover:border-[#A7E9DC]'
-              )}
-            >
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={aiInvestigationEnabled}
-                aria-label="AI Investigation (Optional): Understand detected issues and receive AI-generated repair suggestions."
-                onClick={() => toggleModule('ai_investigation')}
-                className="absolute inset-0 z-10 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#167F70] focus-visible:ring-offset-2"
-              />
-
-              <div className="relative z-10 pointer-events-none flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div
-                    className={cn(
-                      'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors',
-                      aiInvestigationEnabled
-                        ? 'bg-[#5ED6C1] text-[#172522]'
-                        : 'bg-white border border-[#E5EFEB] text-[#687A76]'
-                    )}
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13px] font-semibold text-[#172522]">
-                        AI Investigation
-                      </span>
-                      <span className="rounded-full border border-[#CBEFE6] bg-white px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#167F70]">
-                        Optional Analysis
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[#687A76]">
-                      Understand detected issues and receive AI-generated repair suggestions.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <div className="pointer-events-auto relative z-20">
-                    <InfoTooltip
-                      label="Technical details for AI Investigation"
-                      content="Asks the configured NVIDIA NIM model on the backend to explain findings and suggest fixes. Requires NVIDIA_API_KEY on the backend."
-                    />
-                  </div>
-                  <span
-                    aria-hidden="true"
-                    className={cn(
-                      'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors',
-                      aiInvestigationEnabled
-                        ? 'border-[#167F70] bg-[#167F70] text-white'
-                        : 'border-[#CBD8D5] bg-white'
-                    )}
-                  >
-                    {aiInvestigationEnabled && <Check className="h-3 w-3 stroke-[3]" />}
-                  </span>
-                </div>
-              </div>
-            </div>
-
             {errors.modules && (
               <p
                 role="alert"
@@ -1089,24 +984,13 @@ export const NewScanPage: React.FC = () => {
                 </dd>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-1 gap-3 pt-1">
                 <div>
                   <dt className="text-[11px] font-medium text-[#687A76]">Device Profiles</dt>
                   <dd className="mt-0.5 font-medium text-[#172522]">
                     {viewports.length > 0
                       ? viewports.map((v) => v[0].toUpperCase() + v.slice(1)).join(', ')
                       : 'None'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] font-medium text-[#687A76]">AI Investigation</dt>
-                  <dd
-                    className={cn(
-                      'mt-0.5 font-medium',
-                      aiInvestigationEnabled ? 'text-[#167F70]' : 'text-[#687A76]'
-                    )}
-                  >
-                    {aiInvestigationEnabled ? 'Enabled' : 'Disabled'}
                   </dd>
                 </div>
               </div>

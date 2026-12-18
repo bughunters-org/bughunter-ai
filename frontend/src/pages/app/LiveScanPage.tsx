@@ -1,28 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Globe, Clock, ArrowRight, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
+import {
+  Globe,
+  Clock,
+  ArrowRight,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  Sparkles,
+} from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { backendApi } from '@/services/backendApi';
-import { ScanPageRecord, ViewportOption } from '@/types';
-import { StatusBadge } from '@/components/ui/Badges';
+import { Finding, ScanActivityEvent, ScanPageRecord, ViewportOption } from '@/types';
+import { SeverityBadge, StatusBadge } from '@/components/ui/Badges';
 import { ScanProgressCard } from '@/components/app/ScanProgressCard';
 import { ScreenshotPreview } from '@/components/app/ScreenshotPreview';
 import { DestructiveButton, PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 
 export const LiveScanPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { scans, cancelScan } = useApp();
+  const { scans, findings, cancelScan } = useApp();
   const [scanPages, setScanPages] = useState<ScanPageRecord[]>([]);
   const [scanPagesError, setScanPagesError] = useState('');
+  const [activityEvents, setActivityEvents] = useState<ScanActivityEvent[]>([]);
+  const [activityError, setActivityError] = useState('');
+  const [activityClock, setActivityClock] = useState(Date.now());
   const [selectedViewport, setSelectedViewport] = useState<ViewportOption>('desktop');
   const [selectedScreenshotPage, setSelectedScreenshotPage] = useState('');
   const [screenshotMode, setScreenshotMode] = useState<'current' | 'baseline' | 'diff'>('current');
+  const activityLogRef = useRef<HTMLDivElement>(null);
 
   const requestedId = searchParams.get('scanId');
   const activeScan = scans.find((s) => s.id === requestedId) ?? scans[0];
   const activeScanId = activeScan?.id;
   const activeScanStatus = activeScan?.status;
   const activePagesTested = activeScan?.pagesTested ?? 0;
+  const activeScanFindings = findings.filter(
+    (finding) => finding.scanId === activeScanId
+  );
 
   useEffect(() => {
     setSelectedViewport(activeScan?.viewports[0] ?? 'desktop');
@@ -56,6 +71,51 @@ export const LiveScanPage: React.FC = () => {
       cancelled = true;
     };
   }, [activeScanId, activeScanStatus, activePagesTested]);
+
+  useEffect(() => {
+    if (!activeScanId) {
+      setActivityEvents([]);
+      setActivityError('');
+      return;
+    }
+
+    let cancelled = false;
+    let timer: number | undefined;
+    const shouldPoll = activeScanStatus === 'queued' || activeScanStatus === 'running';
+
+    const refreshActivity = async () => {
+      try {
+        const events = await backendApi.getScanActivity(activeScanId);
+        if (!cancelled) {
+          setActivityEvents(events);
+          setActivityError('');
+          setActivityClock(Date.now());
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setActivityError(
+            error instanceof Error ? error.message : 'Could not load scan activity.'
+          );
+        }
+      }
+
+      if (!cancelled && shouldPoll) {
+        timer = window.setTimeout(() => void refreshActivity(), 1000);
+      }
+    };
+
+    void refreshActivity();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [activeScanId, activeScanStatus]);
+
+  useEffect(() => {
+    if (activityLogRef.current) {
+      activityLogRef.current.scrollTop = activityLogRef.current.scrollHeight;
+    }
+  }, [activityEvents]);
 
   const screenshotPages = scanPages.filter((scanPage) =>
     scanPage.screenshots.some((screenshot) => screenshot.viewport === selectedViewport)
@@ -104,19 +164,40 @@ export const LiveScanPage: React.FC = () => {
         : 'Website audit in progress.';
   })();
 
+  const activeModules = activeScan.modules.filter((module) => module.enabled);
   const overallProgress = Math.round(
-    activeScan.modules.reduce((acc, m) => acc + m.progress, 0) /
-      Math.max(1, activeScan.modules.length)
+    activeModules.reduce((acc, module) => acc + module.progress, 0) /
+      Math.max(1, activeModules.length)
   );
 
   const feedEvents = [
-    ...activeScan.modules
+    ...activeModules
       .map((module) => ({
         status: module.status,
         label: module.label,
         msg: module.summary,
       })),
   ];
+  const latestActivity = activityEvents[activityEvents.length - 1];
+  const activityElapsedSeconds =
+    latestActivity?.kind === 'started'
+      ? Math.max(0, Math.floor((activityClock - Date.parse(latestActivity.createdAt)) / 1000))
+      : null;
+
+  const renderFinding = (finding: Finding) => (
+    <Link
+      key={finding.id}
+      to={`/app/findings/${finding.id}`}
+      className="block rounded-xl border border-[#E5EFEB] bg-white p-3 transition-colors hover:border-[#A7E9DC]"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-sm font-semibold text-[#172522]">{finding.title}</p>
+        <SeverityBadge severity={finding.severity} />
+      </div>
+      <p className="mt-1 text-xs text-[#687A76]">{finding.pageUrl}</p>
+      <p className="mt-2 text-xs leading-relaxed text-[#4D605C]">{finding.description}</p>
+    </Link>
+  );
 
   return (
     <div className="space-y-6">
@@ -146,7 +227,7 @@ export const LiveScanPage: React.FC = () => {
               Cancel Scan
             </DestructiveButton>
           )}
-          <Link to="/app/findings">
+          <Link to={`/app/findings?scanId=${activeScan.id}`}>
             <PrimaryButton size="sm" pill={false}>
               View Findings
               <ArrowRight className="h-3.5 w-3.5" />
@@ -219,7 +300,7 @@ export const LiveScanPage: React.FC = () => {
         )}
       </div>
 
-      {/* Five Module Progress Cards */}
+      {/* Module Progress Cards */}
       <div>
         <h2 className="mb-3 font-display text-base font-semibold text-[#172522]">
           Testing Modules
@@ -257,29 +338,104 @@ export const LiveScanPage: React.FC = () => {
 
           {/* Live Activity Feed */}
           <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5">
-            <h3 className="font-display text-base font-semibold text-[#172522]">
-              Backend Scan Activity
-            </h3>
-            <div className="mt-4 space-y-3 max-h-64 overflow-y-auto pr-1">
-              {feedEvents.map((event) => (
-                <div key={event.label} className="flex items-start gap-2.5 text-xs">
-                  {event.status === 'failed' ? (
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E45C64]" />
-                  ) : event.status === 'pending' ? (
-                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#687A76]" />
-                  ) : (
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
-                  )}
-                  <span className="font-mono text-[11px] capitalize text-[#687A76] shrink-0">
-                    {event.status}
-                  </span>
-                  <span className="text-[#172522]">
-                    <strong>{event.label}:</strong> {event.msg}
-                  </span>
-                </div>
-              ))}
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-display text-base font-semibold text-[#172522]">
+                Live Scan Activity
+              </h3>
+              {(activeScan.status === 'queued' || activeScan.status === 'running') && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#167F70]">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#167F70]" />
+                  {activityElapsedSeconds === null
+                    ? 'Live · 1s updates'
+                    : `Working · ${activityElapsedSeconds}s`}
+                </span>
+              )}
+            </div>
+            <div
+              ref={activityLogRef}
+              aria-live="polite"
+              className="mt-4 max-h-64 space-y-3 overflow-y-auto pr-1"
+            >
+              {activityEvents.length > 0 ? (
+                activityEvents.map((event) => (
+                  <div key={event.id} className="flex items-start gap-2.5 text-xs">
+                    {event.kind === 'warning' ? (
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E45C64]" />
+                    ) : event.kind === 'completed' ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
+                    ) : event.kind === 'started' ? (
+                      <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
+                    ) : (
+                      <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#687A76]" />
+                    )}
+                    <time
+                      className="font-mono text-[11px] text-[#687A76] shrink-0"
+                      dateTime={event.createdAt}
+                    >
+                      {new Date(event.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                      })}
+                    </time>
+                    <span className="text-[#172522]">{event.message}</span>
+                  </div>
+                ))
+              ) : (
+                feedEvents.map((event) => (
+                  <div key={event.label} className="flex items-start gap-2.5 text-xs">
+                    {event.status === 'failed' ? (
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E45C64]" />
+                    ) : event.status === 'pending' ? (
+                      <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#687A76]" />
+                    ) : (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
+                    )}
+                    <span className="font-mono text-[11px] capitalize text-[#687A76] shrink-0">
+                      {event.status}
+                    </span>
+                    <span className="text-[#172522]">
+                      <strong>{event.label}:</strong> {event.msg}
+                    </span>
+                  </div>
+                ))
+              )}
+              {activityError && (
+                <p role="alert" className="text-xs text-[#9E2A31]">
+                  Could not refresh the activity feed: {activityError}
+                </p>
+              )}
             </div>
           </div>
+
+          <section
+            aria-live="polite"
+            aria-labelledby="live-findings-heading"
+            className="rounded-[20px] border border-[#E5EFEB] bg-white p-5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3
+                id="live-findings-heading"
+                className="font-display text-base font-semibold text-[#172522]"
+              >
+                Live Findings
+              </h3>
+              <span className="rounded-full border border-[#E5EFEB] bg-[#F6FCFA] px-2.5 py-0.5 text-[11px] font-medium text-[#167F70]">
+                {activeScanFindings.length}
+              </span>
+            </div>
+            <div className="mt-4 space-y-3">
+              {activeScanFindings.length > 0 ? (
+                activeScanFindings.map(renderFinding)
+              ) : (
+                <p className="text-xs text-[#687A76]">
+                  {activeScan.status === 'running' || activeScan.status === 'queued'
+                    ? 'New findings will appear here as the scan checks each page.'
+                    : 'No findings were reported by this scan.'}
+                </p>
+              )}
+            </div>
+          </section>
         </div>
 
         {/* Screenshot Preview */}

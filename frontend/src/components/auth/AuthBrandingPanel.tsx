@@ -41,7 +41,7 @@ export const AuthBrandingPanel: React.FC = () => {
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold text-[#172522]">1. Automated Detection</p>
                 <p className="text-[11px] text-[#687A76]">
-                  Functional, UI &amp; Visual, Security, and Accessibility checks
+                  UI &amp; Visual layout, viewport, and screenshot checks
                 </p>
               </div>
             </div>

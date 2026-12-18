@@ -76,13 +76,7 @@ export const SettingsPage: React.FC = () => {
   // Scan config defaults
   const [defaultPageLimit, setDefaultPageLimit] = useState('25');
   const [defaultViewports, setDefaultViewports] = useState<string[]>(['desktop', 'mobile']);
-  const [defaultModules, setDefaultModules] = useState<string[]>([
-    'functional',
-    'ui_visual',
-    'security',
-    'accessibility',
-    'ai_investigation',
-  ]);
+  const [defaultModules, setDefaultModules] = useState<string[]>(['ui_visual']);
 
   // Notifications
   const [notifSettings, setNotifSettings] = useState({
@@ -438,11 +432,7 @@ export const SettingsPage: React.FC = () => {
                 <p className="text-xs font-medium text-[#172522] mb-2">Default Test Modules</p>
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { id: 'functional', label: 'Functional' },
                     { id: 'ui_visual', label: 'UI & Visual' },
-                    { id: 'security', label: 'Security' },
-                    { id: 'accessibility', label: 'Accessibility' },
-                    { id: 'ai_investigation', label: 'AI Investigation' },
                   ].map((m) => (
                     <button
                       key={m.id}

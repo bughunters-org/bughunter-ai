@@ -5,8 +5,9 @@ from collections import deque
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
-from typing import Awaitable, Callable, TypeVar
+from typing import Awaitable, Callable, Literal, TypeVar
 from urllib.parse import urljoin, urlparse
+from uuid import uuid4
 
 import httpx
 
@@ -24,6 +25,32 @@ from .ui_visual import MAX_SCREENSHOT_PAGES, UIVisualTester
 
 T = TypeVar("T")
 _NETWORK_ATTEMPTS = 3
+_SCAN_ACTIVITY_LIMIT = 40
+_SCAN_ACTIVITY_SCAN_LIMIT = 100
+_SCAN_ACTIVITY: dict[str, deque[dict[str, str]]] = {}
+
+
+def record_scan_activity(
+    scan_id: str,
+    message: str,
+    kind: Literal["started", "completed", "info", "warning"] = "info",
+) -> None:
+    if scan_id not in _SCAN_ACTIVITY:
+        if len(_SCAN_ACTIVITY) >= _SCAN_ACTIVITY_SCAN_LIMIT:
+            _SCAN_ACTIVITY.pop(next(iter(_SCAN_ACTIVITY)))
+        _SCAN_ACTIVITY[scan_id] = deque(maxlen=_SCAN_ACTIVITY_LIMIT)
+    _SCAN_ACTIVITY[scan_id].append(
+        {
+            "id": str(uuid4()),
+            "message": message,
+            "kind": kind,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+
+def list_scan_activity(scan_id: str) -> list[dict[str, str]]:
+    return list(_SCAN_ACTIVITY.get(scan_id, ()))
 
 
 def _is_transient_would_block(error: BaseException) -> bool:
@@ -314,16 +341,15 @@ async def run_scan_job(
     pages_tested = 0
     total_issues = 0
 
-    run_functional = testing_modules.get("functional", True)
     run_visual = testing_modules.get("visual", True)
-    run_security = testing_modules.get("security", True)
-    run_a11y = testing_modules.get("accessibility", True)
-    run_ai = testing_modules.get("ai_investigation", True)
     visual_tester: UIVisualTester | None = None
+    record_scan_activity(scan_id, "Scan started.", "started")
 
     try:
         if run_visual:
+            record_scan_activity(scan_id, "Starting the Playwright browser.", "started")
             visual_tester = await UIVisualTester.start(viewports)
+            record_scan_activity(scan_id, "Playwright browser is ready.", "completed")
         async with httpx.AsyncClient(
             follow_redirects=True,
             timeout=10.0,
@@ -332,6 +358,7 @@ async def run_scan_job(
             while queue and pages_tested < page_limit:
                 current_status = await run_db(scanner_get_scan_status, scan_id)
                 if current_status == "cancelled":
+                    record_scan_activity(scan_id, "Scan cancelled.", "warning")
                     return
 
                 url, depth = queue.popleft()
@@ -339,16 +366,21 @@ async def run_scan_job(
                     continue
                 visited.add(url)
 
+                page_number = pages_tested + 1
+                record_scan_activity(
+                    scan_id,
+                    f"Requesting page {page_number} and discovering its links.",
+                    "started",
+                )
                 started_clock = time.perf_counter()
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
                     response = await _with_network_retries(lambda: client.get(url))
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
-                except (httpx.HTTPError, OSError) as exc:
+                except (httpx.HTTPError, OSError):
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
                     pages_tested += 1
-                    page_issues = 1 if run_functional else 0
-                    page_id = await run_db(
+                    await run_db(
                         scanner_upsert_scan_page,
                         scan_id=scan_id,
                         page_url=url,
@@ -356,29 +388,15 @@ async def run_scan_job(
                         http_status=None,
                         page_status="failed",
                         load_time_ms=duration_ms,
-                        issues_count=page_issues,
+                        issues_count=0,
                         tested_at=now_iso,
                     )
-                    if run_functional:
-                        await run_db(
-                            scanner_insert_finding_and_investigation,
-                            scan_id=scan_id,
-                            page_id=page_id,
-                            category="functional",
-                            severity="critical",
-                            title=f"Request failed for {url}",
-                            description=f"HTTP client raised {type(exc).__name__}: {exc}",
-                            affected_url=url,
-                            element_selector=None,
-                            confidence=100.0,
-                            probable_cause="Target endpoint is unreachable, timed out, or refused connection.",
-                            impact="Users cannot load this page.",
-                            recommended_solution="Verify server availability, DNS, TLS certificate, and firewall rules.",
-                            repair_prompt=f"Investigate why {url} fails HTTP GET with {type(exc).__name__}.",
-                            create_investigation=run_ai,
-                        )
-                        total_issues += 1
 
+                    record_scan_activity(
+                        scan_id,
+                        f"Page {page_number} could not be reached.",
+                        "warning",
+                    )
                     progress = min(95, max(10, int((pages_tested / max(1, page_limit)) * 100)))
                     await run_db(
                         scanner_update_scan,
@@ -396,172 +414,19 @@ async def run_scan_job(
                 pending_findings: list[dict[str, object]] = []
                 page_title: str | None = None
 
-                # 1. Functional checks
-                if run_functional:
-                    if response.status_code >= 400:
-                        severity = "critical" if response.status_code >= 500 else "high"
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": severity,
-                                "title": f"HTTP {response.status_code} error on {url}",
-                                "description": f"GET {url} returned HTTP {response.status_code} in {duration_ms}ms.",
-                                "element_selector": None,
-                                "confidence": 100.0,
-                                "probable_cause": "Broken route, missing resource, or unhandled server exception.",
-                                "impact": "Visitors encounter an error page or broken navigation.",
-                                "recommended_solution": "Inspect server route handlers and fix broken internal links.",
-                            }
-                        )
-                    elif duration_ms > 3000:
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": "medium",
-                                "title": f"Slow page response ({duration_ms}ms)",
-                                "description": f"GET {url} took {duration_ms}ms, exceeding the 3000ms threshold.",
-                                "element_selector": None,
-                                "confidence": 95.0,
-                                "probable_cause": "Uncached query, heavy SSR computation, or upstream latency.",
-                                "impact": "Degraded user experience and higher bounce rates.",
-                                "recommended_solution": "Profile endpoint latency and enable caching or compression.",
-                            }
-                        )
-
-                # 2. Security header checks
                 headers_lower = {k.lower(): v for k, v in response.headers.items()}
                 content_type = headers_lower.get("content-type", "")
                 if "text/html" in content_type:
-                    if run_security and pages_tested == 1:
-                        missing_headers = [
-                            h
-                            for h in (
-                                "content-security-policy",
-                                "x-frame-options",
-                                "x-content-type-options",
-                            )
-                            if h not in headers_lower
-                        ]
-                        if url.startswith("https://") and "strict-transport-security" not in headers_lower:
-                            missing_headers.append("strict-transport-security")
-                        if missing_headers:
-                            pending_findings.append(
-                                {
-                                    "category": "security",
-                                    "severity": "medium",
-                                    "title": "Missing recommended HTTP security headers",
-                                    "description": f"Response omits security headers: {', '.join(missing_headers)}.",
-                                    "element_selector": None,
-                                    "confidence": 100.0,
-                                    "probable_cause": "Web server or reverse proxy does not emit standard hardening headers.",
-                                    "impact": "Increased exposure to clickjacking, MIME-sniffing, or XSS.",
-                                    "recommended_solution": "Configure server middleware or reverse proxy to set CSP, X-Frame-Options, X-Content-Type-Options, and HSTS.",
-                                }
-                            )
+                    record_scan_activity(
+                        scan_id,
+                        f"Page {page_number} loaded; running UI & Visual checks.",
+                        "started",
+                    )
 
-                    # 3. HTML DOM analysis (Accessibility & Visual)
+                    # HTML DOM analysis (Visual)
                     analyzer = PageAnalyzer(str(response.url))
                     analyzer.feed(response.text)
                     page_title = analyzer.title_text.strip() or None
-                    if run_security:
-                        from .source_scanner import _analyze_source
-
-                        _, inline_source_findings = _analyze_source(
-                            source_path=PurePosixPath(urlparse(str(response.url)).path).name
-                            or "index.html",
-                            content=response.text,
-                            page_url=str(response.url),
-                            testing_modules={"security": True},
-                            viewports=viewports,
-                        )
-                        pending_findings.extend(inline_source_findings)
-                    pending_findings.extend(
-                        await _analyze_linked_assets(
-                            client,
-                            analyzer,
-                            testing_modules=testing_modules,
-                            viewports=viewports,
-                        )
-                    )
-
-                    if run_a11y:
-                        if not analyzer.has_title:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "medium",
-                                    "title": "Missing or empty <title> element",
-                                    "description": f"Page {url} does not contain a non-empty <title> tag.",
-                                    "element_selector": "head > title",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Template or route head metadata omitted the title tag.",
-                                    "impact": "Screen readers and browser tabs cannot identify the page.",
-                                    "recommended_solution": "Add a unique, descriptive <title> inside <head>.",
-                                }
-                            )
-                        if not analyzer.html_lang:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "low",
-                                    "title": "Missing lang attribute on <html>",
-                                    "description": f"The <html> element on {url} has no lang attribute.",
-                                    "element_selector": "html",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Root HTML document layout omits document language.",
-                                    "impact": "Assistive technologies may select an incorrect voice profile.",
-                                    "recommended_solution": 'Set lang="en" (or appropriate BCP 47 tag) on <html>.',
-                                }
-                            )
-                        if analyzer.images_missing_alt > 0:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "medium",
-                                    "title": f"{analyzer.images_missing_alt} image(s) missing alt attribute",
-                                    "description": f"Found {analyzer.images_missing_alt} <img> tag(s) without an alt attribute on {url}.",
-                                    "element_selector": "img:not([alt])",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Image elements rendered without alternative text.",
-                                    "impact": "Screen reader users cannot perceive image content.",
-                                    "recommended_solution": 'Add descriptive alt="..." text (or alt="" for decorative images).',
-                                }
-                            )
-                        if analyzer.controls_missing_labels > 0:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "high",
-                                    "title": f"{analyzer.controls_missing_labels} form control(s) missing labels",
-                                    "description": (
-                                        f"Found form controls without an associated label or "
-                                        f"accessible name on {url}."
-                                    ),
-                                    "element_selector": "input, select, textarea",
-                                    "confidence": 90.0,
-                                    "probable_cause": "Form controls are not associated with visible or accessible labels.",
-                                    "impact": "Assistive technology users may not know what information a control expects.",
-                                    "recommended_solution": "Associate each control with a <label>, aria-label, or aria-labelledby attribute.",
-                                }
-                            )
-
-                    if run_functional and analyzer.anchors_missing_href:
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": "medium",
-                                "title": "Anchor element missing href",
-                                "description": (
-                                    f"Found {analyzer.anchors_missing_href} anchor element(s) "
-                                    f"without an href on {url}."
-                                ),
-                                "element_selector": "a:not([href])",
-                                "confidence": 95.0,
-                                "probable_cause": "An anchor is being used without a navigation destination.",
-                                "impact": "The element may not behave as an actionable link.",
-                                "recommended_solution": "Add a valid href or use a button for non-navigation actions.",
-                            }
-                        )
 
                     if run_visual and "mobile" in viewports and not analyzer.has_viewport_meta:
                         pending_findings.append(
@@ -579,11 +444,21 @@ async def run_scan_job(
                         )
 
                     if run_visual and visual_tester:
+                        record_scan_activity(
+                            scan_id,
+                            f"Rendering page {page_number} in Playwright ({', '.join(viewports)}).",
+                            "started",
+                        )
                         browser_findings, captures = await visual_tester.test_page(
                             str(response.url),
                             capture_screenshot=pages_tested <= MAX_SCREENSHOT_PAGES,
                         )
                         pending_findings.extend(browser_findings)
+                        record_scan_activity(
+                            scan_id,
+                            f"Playwright check complete; captured {len(captures)} screenshot(s).",
+                            "completed",
+                        )
                         for capture in captures:
                             screenshot_info = await run_db(
                                 scanner_store_screenshot,
@@ -693,10 +568,15 @@ async def run_scan_job(
                             f"Probable cause: {item['probable_cause']}\n"
                             f"Recommended solution: {item['recommended_solution']}"
                         ),
-                        create_investigation=run_ai,
+                        create_investigation=False,
                     )
                     total_issues += 1
 
+                record_scan_activity(
+                    scan_id,
+                    f"Page {page_number} complete; saved {len(pending_findings)} finding(s).",
+                    "completed",
+                )
                 progress = min(95, max(10, int((pages_tested / max(1, page_limit)) * 100)))
                 await run_db(
                     scanner_update_scan,
@@ -742,7 +622,17 @@ async def run_scan_job(
                 "completed_at": datetime.now(timezone.utc).isoformat(),
             },
         )
+        record_scan_activity(
+            scan_id,
+            f"Scan completed: {pages_tested} page(s), {total_issues} finding(s).",
+            "completed",
+        )
     except Exception as exc:
+        record_scan_activity(
+            scan_id,
+            f"Scan failed ({type(exc).__name__}).",
+            "warning",
+        )
         try:
             await run_db(
                 scanner_update_scan,

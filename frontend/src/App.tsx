@@ -19,7 +19,6 @@ import { LiveScanPage } from '@/pages/app/LiveScanPage';
 import { ScanHistoryPage } from '@/pages/app/ScanHistoryPage';
 import { FindingsPage } from '@/pages/app/FindingsPage';
 import { FindingDetailsPage } from '@/pages/app/FindingDetailsPage';
-import { InvestigationPage } from '@/pages/app/InvestigationPage';
 import { RepairPromptPage } from '@/pages/app/RepairPromptPage';
 import { GitHubIntegrationPage } from '@/pages/app/GitHubIntegrationPage';
 import { GitHubRepairPreviewPage } from '@/pages/app/GitHubRepairPreviewPage';
@@ -69,7 +68,6 @@ export const App: React.FC = () => {
                   <Route path="scans" element={<ScanHistoryPage />} />
                   <Route path="findings" element={<FindingsPage />} />
                   <Route path="findings/:findingId" element={<FindingDetailsPage />} />
-                  <Route path="investigation" element={<InvestigationPage />} />
                   <Route path="repair-prompt" element={<RepairPromptPage />} />
                   <Route path="github" element={<GitHubIntegrationPage />} />
                   <Route path="github-repair" element={<GitHubRepairPreviewPage />} />

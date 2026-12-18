@@ -10,12 +10,10 @@ from .config import load_backend_env
 from .db import (
     cancel_scan,
     connect_repository,
-    create_investigation,
     create_repair,
     create_scan,
     delete_repository,
     delete_scan,
-    generate_investigation_for_finding,
     get_finding,
     get_or_create_profile,
     get_or_create_user_settings,
@@ -23,7 +21,6 @@ from .db import (
     get_repair,
     get_scan,
     list_findings,
-    list_investigations,
     list_repair_history,
     list_repairs,
     list_repositories,
@@ -35,7 +32,7 @@ from .db import (
     update_repair,
     update_user_settings,
 )
-from .scanner import run_scan_job
+from .scanner import list_scan_activity, run_scan_job
 from .source_scanner import (
     MAX_ARCHIVE_BYTES,
     parse_github_repository,
@@ -43,8 +40,6 @@ from .source_scanner import (
     validate_source_archive,
 )
 from .schemas import (
-    AIInvestigationCreate,
-    AIInvestigationResponse,
     FindingResponse,
     FindingUpdate,
     OverviewStats,
@@ -57,6 +52,7 @@ from .schemas import (
     RepositoryCreate,
     RepositoryResponse,
     ScanCreate,
+    ScanActivityResponse,
     ScanPageResponse,
     ScanResponse,
     TestingModulesConfig,
@@ -257,11 +253,7 @@ async def post_uploaded_scan(
     page_limit: int = Form(default=25, ge=1, le=100),
     crawl_depth: int = Form(default=3, ge=1, le=5),
     viewports: str = Form(default="desktop,tablet,mobile"),
-    functional: bool = Form(default=True),
     visual: bool = Form(default=True),
-    security: bool = Form(default=True),
-    accessibility: bool = Form(default=True),
-    ai_investigation: bool = Form(default=True),
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ScanResponse:
     filename = (file.filename or "source.zip").replace("\\", "/").rsplit("/", 1)[-1]
@@ -299,11 +291,7 @@ async def post_uploaded_scan(
         crawl_depth=crawl_depth,
         viewports=selected_viewports,
         testing_modules=TestingModulesConfig(
-            functional=functional,
             visual=visual,
-            security=security,
-            accessibility=accessibility,
-            ai_investigation=ai_investigation,
         ),
     )
     scan = await run_db(create_scan, current_user.id, payload)
@@ -331,6 +319,18 @@ async def get_scan_by_id(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ScanResponse:
     return await run_db(get_scan, current_user.id, scan_id)
+
+
+@app.get(
+    "/api/scans/{scan_id}/activity",
+    response_model=list[ScanActivityResponse],
+)
+async def get_scan_activity_by_id(
+    scan_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> list[ScanActivityResponse]:
+    await run_db(get_scan, current_user.id, scan_id)
+    return [ScanActivityResponse(**event) for event in list_scan_activity(scan_id)]
 
 
 @app.post("/api/scans/{scan_id}/cancel", response_model=ScanResponse)
@@ -394,39 +394,6 @@ async def patch_finding(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> FindingResponse:
     return await run_db(update_finding, current_user.id, finding_id, payload)
-
-
-@app.get("/api/findings/{finding_id}/investigations", response_model=list[AIInvestigationResponse])
-async def get_finding_investigations(
-    finding_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> list[AIInvestigationResponse]:
-    return await run_db(list_investigations, current_user.id, finding_id)
-
-
-@app.post(
-    "/api/findings/{finding_id}/investigations",
-    response_model=AIInvestigationResponse,
-    status_code=201,
-)
-async def post_finding_investigation(
-    finding_id: str,
-    payload: AIInvestigationCreate,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> AIInvestigationResponse:
-    return await run_db(create_investigation, current_user.id, finding_id, payload)
-
-
-@app.post(
-    "/api/findings/{finding_id}/investigate",
-    response_model=AIInvestigationResponse,
-    status_code=201,
-)
-async def post_run_ai_investigation(
-    finding_id: str,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> AIInvestigationResponse:
-    return await run_db(generate_investigation_for_finding, current_user.id, finding_id)
 
 
 # ---------------------------------------------------------------------------

@@ -59,11 +59,7 @@ export const Footer: React.FC = () => {
               Testing Modules
             </h4>
             <ul className="mt-4 space-y-2.5 text-sm text-[#687A76]">
-              <li><a href="#testing" className="hover:text-[#172522]">Functional Testing</a></li>
               <li><a href="#testing" className="hover:text-[#172522]">UI & Visual Testing</a></li>
-              <li><a href="#testing" className="hover:text-[#172522]">Security Testing</a></li>
-              <li><a href="#testing" className="hover:text-[#172522]">Accessibility Testing</a></li>
-              <li><a href="#investigation" className="hover:text-[#172522]">AI Investigation</a></li>
             </ul>
           </div>
 

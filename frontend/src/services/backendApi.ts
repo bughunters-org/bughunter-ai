@@ -6,6 +6,7 @@ import {
   RepairRecord,
   RepairStatus,
   Scan,
+  ScanActivityEvent,
   ScanModuleProgress,
   ScanPageRecord,
   ScanSubmission,
@@ -165,6 +166,13 @@ interface ApiScanPage {
   }[];
 }
 
+interface ApiScanActivityEvent {
+  id: string;
+  message: string;
+  kind: ScanActivityEvent['kind'];
+  created_at: string;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await authService.getAccessToken();
   const isFormData = init?.body instanceof FormData;
@@ -196,11 +204,7 @@ function mapModules(scan: ApiScan): ScanModuleProgress[] {
       ? 'pages'
       : 'files';
   const modDefs: Array<{ key: string; category: TestingCategory; label: string }> = [
-    { key: 'functional', category: 'functional', label: 'Functional Testing' },
     { key: 'visual', category: 'ui_visual', label: 'UI & Visual Testing' },
-    { key: 'security', category: 'security', label: 'Security Testing' },
-    { key: 'accessibility', category: 'accessibility', label: 'Accessibility Testing' },
-    { key: 'ai_investigation', category: 'ai_investigation', label: 'AI Investigation' },
   ];
 
   const moduleStatus: ScanModuleProgress['status'] =
@@ -212,15 +216,17 @@ function mapModules(scan: ApiScan): ScanModuleProgress[] {
           ? 'running'
           : 'pending';
 
-  return modDefs
-    .filter((d) => scan.testing_modules[d.key] !== false)
-    .map((d) => ({
+  return modDefs.map((d) => {
+    const enabled = scan.testing_modules[d.key] !== false;
+    return {
       category: d.category,
       label: d.label,
-      status: moduleStatus,
-      progress: scan.status === 'completed' ? 100 : scan.progress,
-      summary:
-        scan.status === 'completed'
+      enabled,
+      status: enabled ? moduleStatus : 'pending',
+      progress: enabled ? (scan.status === 'completed' ? 100 : scan.progress) : 0,
+      summary: !enabled
+        ? 'Not included in this scan'
+        : scan.status === 'completed'
           ? `Completed across ${scan.pages_tested} ${unit}`
           : scan.status === 'failed'
             ? scan.error_message
@@ -229,7 +235,8 @@ function mapModules(scan: ApiScan): ScanModuleProgress[] {
             : scan.status === 'cancelled'
               ? 'Scan cancelled'
               : `Analyzed ${scan.pages_tested} ${unit}`,
-    }));
+    };
+  });
 }
 
 function mapScan(scan: ApiScan): Scan {
@@ -278,8 +285,8 @@ function mapScan(scan: ApiScan): Scan {
   };
 }
 
-function toFrontendCategory(cat: ApiFinding['category']): TestingCategory {
-  return cat === 'visual' ? 'ui_visual' : cat;
+function toFrontendCategory(_cat: ApiFinding['category']): TestingCategory {
+  return 'ui_visual';
 }
 
 function toFrontendFindingStatus(status: ApiFinding['status']): FindingStatus {
@@ -471,17 +478,9 @@ export const backendApi = {
       body.set('crawl_depth', String(input.crawlDepth));
       body.set('viewports', input.viewports.join(','));
       const modules = input.testingModules ?? {
-        functional: true,
         visual: true,
-        security: true,
-        accessibility: true,
-        ai_investigation: true,
       };
-      body.set('functional', String(modules.functional !== false));
       body.set('visual', String(modules.visual !== false));
-      body.set('security', String(modules.security !== false));
-      body.set('accessibility', String(modules.accessibility !== false));
-      body.set('ai_investigation', String(modules.ai_investigation !== false));
 
       const scan = await request<ApiScan>('/api/scans/upload', {
         method: 'POST',
@@ -506,11 +505,7 @@ export const backendApi = {
         branch: isGitHub ? input.branch : undefined,
         authorized: true,
         testing_modules: input.testingModules ?? {
-          functional: true,
           visual: true,
-          security: true,
-          accessibility: true,
-          ai_investigation: true,
         },
       }),
     });
@@ -541,6 +536,18 @@ export const backendApi = {
     ).map(mapScanPage);
   },
 
+  async getScanActivity(scanId: string): Promise<ScanActivityEvent[]> {
+    const events = await request<ApiScanActivityEvent[]>(
+      `/api/scans/${encodeURIComponent(scanId)}/activity`
+    );
+    return events.map((event) => ({
+      id: event.id,
+      message: event.message,
+      kind: event.kind,
+      createdAt: event.created_at,
+    }));
+  },
+
   async listFindings(): Promise<Finding[]> {
     return (await request<ApiFinding[]>('/api/findings')).map(mapFinding);
   },
@@ -560,23 +567,6 @@ export const backendApi = {
           status: update.status ? toBackendFindingStatus(update.status) : undefined,
         }),
       })
-    );
-  },
-
-  async createInvestigation(
-    findingId: string,
-    _input?: {
-      probableCause?: string;
-      impact?: string;
-      recommendedSolution?: string;
-      repairPrompt?: string;
-    }
-  ): Promise<ApiInvestigation> {
-    return request<ApiInvestigation>(
-      `/api/findings/${encodeURIComponent(findingId)}/investigate`,
-      {
-        method: 'POST',
-      }
     );
   },
 

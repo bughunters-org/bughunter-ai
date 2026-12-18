@@ -99,8 +99,8 @@ export const HeroSection: React.FC = () => {
               <ShieldCheck className="h-4 w-4" />
             </div>
             <div className="text-left">
-              <p className="text-xs font-semibold text-[#172522]">5 Testing Modules</p>
-              <p className="text-[11px] text-[#687A76]">Functional, UI, Security, A11y &amp; AI</p>
+              <p className="text-xs font-semibold text-[#172522]">UI &amp; Visual Testing</p>
+              <p className="text-[11px] text-[#687A76]">Desktop, Tablet &amp; Mobile</p>
             </div>
           </div>
 

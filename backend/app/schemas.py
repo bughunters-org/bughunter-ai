@@ -53,11 +53,7 @@ class ProfileUpdate(BaseModel):
 # 2. SCANS
 
 class TestingModulesConfig(BaseModel):
-    functional: bool = True
     visual: bool = True
-    security: bool = True
-    accessibility: bool = True
-    ai_investigation: bool = True
 
 
 class ScanCreate(BaseModel):
@@ -93,6 +89,13 @@ class ScanResponse(BaseModel):
     created_at: str
     started_at: str | None = None
     completed_at: str | None = None
+
+
+class ScanActivityResponse(BaseModel):
+    id: str
+    message: str
+    kind: Literal["started", "completed", "info", "warning"]
+    created_at: str
 
 
 # 3. SCAN PAGES

@@ -50,3 +50,5 @@ ON CONFLICT (id) DO UPDATE
 SET public = false,
     file_size_limit = 4194304,
     allowed_mime_types = ARRAY['image/png'];
+
+NOTIFY pgrst, 'reload schema';

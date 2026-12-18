@@ -845,32 +845,6 @@ def scanner_insert_finding_and_investigation(
     )
     finding_id = str(finding_res.data[0]["id"])
 
-    if create_investigation and get_nvidia_api_key():
-        try:
-            ai_res = investigate_finding_with_ai(
-                title=title,
-                category=category,
-                severity=severity,
-                description=description,
-                affected_url=affected_url,
-                element_selector=element_selector,
-            )
-            client.table("ai_investigations").insert(
-                {
-                    "finding_id": finding_id,
-                    "probable_cause": ai_res["probable_cause"],
-                    "impact": ai_res["impact"],
-                    "recommended_solution": ai_res["recommended_solution"],
-                    "repair_prompt": ai_res["repair_prompt"],
-                    "suggested_code": ai_res["suggested_code"],
-                    "confidence": ai_res["confidence"],
-                    "model_name": ai_res["model_name"],
-                    "status": "completed",
-                }
-            ).execute()
-        except Exception:
-            pass
-
     return finding_id
 
 

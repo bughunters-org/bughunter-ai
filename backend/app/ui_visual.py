@@ -1,6 +1,7 @@
 import asyncio
 import ipaddress
 import socket
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -48,6 +49,17 @@ def _is_public_http_url_sync(url: str) -> bool:
 
 async def is_public_http_url(url: str) -> bool:
     return await asyncio.to_thread(_is_public_http_url_sync, url)
+
+
+def _require_playwright_subprocess_support() -> None:
+    if sys.platform == "win32" and isinstance(
+        asyncio.get_running_loop(), asyncio.SelectorEventLoop
+    ):
+        raise RuntimeError(
+            "UI & Visual Testing requires a Windows event loop with subprocess support. "
+            "Uvicorn's `--reload` mode selects a SelectorEventLoop that cannot launch "
+            "Playwright; restart the backend without `--reload`."
+        )
 
 
 def visual_findings_for_metrics(
@@ -114,6 +126,7 @@ class UIVisualTester:
 
     @classmethod
     async def start(cls, viewports: list[str]) -> "UIVisualTester":
+        _require_playwright_subprocess_support()
         playwright = await async_playwright().start()
         try:
             browser = await playwright.chromium.launch(headless=True)
@@ -273,7 +286,7 @@ class UIVisualTester:
             if runtime_errors:
                 findings.append(
                     {
-                        "category": "functional",
+                        "category": "visual",
                         "severity": "medium",
                         "title": f"Browser runtime errors at {viewport} viewport",
                         "description": (

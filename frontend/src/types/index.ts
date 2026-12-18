@@ -1,9 +1,4 @@
-export type TestingCategory =
-  | 'functional'
-  | 'ui_visual'
-  | 'security'
-  | 'accessibility'
-  | 'ai_investigation';
+export type TestingCategory = 'ui_visual';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low';
 
@@ -55,6 +50,13 @@ export interface ScanPageRecord {
   screenshots: ScanScreenshotRecord[];
 }
 
+export interface ScanActivityEvent {
+  id: string;
+  message: string;
+  kind: 'started' | 'completed' | 'info' | 'warning';
+  createdAt: string;
+}
+
 export interface ScanScreenshotRecord {
   viewport: ViewportOption;
   url: string;
@@ -83,6 +85,7 @@ export interface UserSettings {
 export interface ScanModuleProgress {
   category: TestingCategory;
   label: string;
+  enabled: boolean;
   status: ModuleStatus;
   progress: number;
   summary: string;

@@ -24,12 +24,14 @@ cd backend
 poetry install
 npm ci --omit=dev
 poetry run playwright install chromium
-poetry run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+poetry run uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 - API base URL: `http://127.0.0.1:8000`
 - Interactive Swagger docs: `http://127.0.0.1:8000/docs`
 - Health check: `GET /health`
+
+On Windows, do not add `--reload`: Uvicorn's reload mode selects a selector event loop that cannot launch the subprocess used by Playwright. On macOS or Linux, `--reload` may be added for development.
 
 ### 2. Frontend
 

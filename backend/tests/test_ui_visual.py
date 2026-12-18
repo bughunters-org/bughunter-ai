@@ -5,7 +5,12 @@ import zlib
 from unittest.mock import AsyncMock, patch
 
 from app.db import _pixelmatch_result
-from app.ui_visual import UIVisualTester, is_public_http_url, visual_findings_for_metrics
+from app.ui_visual import (
+    UIVisualTester,
+    _require_playwright_subprocess_support,
+    is_public_http_url,
+    visual_findings_for_metrics,
+)
 
 
 def _png_pixel(red: int, green: int, blue: int, alpha: int = 255) -> bytes:
@@ -74,6 +79,18 @@ class UIVisualTests(unittest.TestCase):
         ]
         with patch("app.ui_visual.socket.getaddrinfo", return_value=loopback):
             self.assertFalse(asyncio.run(is_public_http_url("https://example.com/")))
+
+    def test_windows_selector_loop_reports_playwright_reload_conflict(self) -> None:
+        loop = asyncio.SelectorEventLoop()
+        try:
+            with (
+                patch("app.ui_visual.sys.platform", "win32"),
+                patch("app.ui_visual.asyncio.get_running_loop", return_value=loop),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "restart the backend without"):
+                    _require_playwright_subprocess_support()
+        finally:
+            loop.close()
 
     def test_renders_local_fixture_and_captures_mobile_screenshot(self) -> None:
         async def run_test() -> None:
