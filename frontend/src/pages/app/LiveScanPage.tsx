@@ -77,14 +77,6 @@ export const LiveScanPage: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
-        <span>
-          Scan status and module progress are refreshed from the backend. The scan target is
-          <span className="font-mono"> {activeScan.websiteUrl}</span>.
-        </span>
-      </div>
-
       {/* Scan Overview Banner */}
       <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-6 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-4">

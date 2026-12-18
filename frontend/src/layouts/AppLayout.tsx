@@ -102,7 +102,7 @@ export const AppLayout: React.FC = () => {
           <Link to="/" className="flex items-center overflow-hidden">
             {collapsed && !isMobile ? (
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#5ED6C1] to-[#167F70] text-white font-bold text-sm">
-                BH
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bug absolute h-[32%] w-[32%] stroke-[2.4] text-[#DDF8F1]"><path d="m8 2 1.88 1.88"></path><path d="M14.12 3.88 16 2"></path><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"></path><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"></path><path d="M12 20v-9"></path><path d="M6.53 9C4.6 8.8 3 7.1 3 5"></path><path d="M6 13H2"></path><path d="M3 21c0-2.1 1.7-3.9 3.8-4"></path><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"></path><path d="M22 13h-4"></path><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"></path></svg>
               </div>
             ) : (
               <BrandLogo size="sm" />
@@ -186,57 +186,6 @@ export const AppLayout: React.FC = () => {
           <HelpCircle className="h-4 w-4 shrink-0" />
           {(!collapsed || isMobile) && <span>Help &amp; Support</span>}
         </button>
-
-        {/* User Profile & Account Menu */}
-        <div className="relative">
-          <button
-            type="button"
-            onClick={() => setAccountMenuOpen((o) => !o)}
-            className={cn(
-              'flex w-full items-center gap-2.5 rounded-xl border border-[#E5EFEB] bg-white p-2 text-left transition-colors hover:border-[#A7E9DC]',
-              collapsed && !isMobile && 'justify-center p-1.5'
-            )}
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#DDF8F1] text-xs font-bold text-[#167F70]">
-              {displayInitials}
-            </div>
-            {(!collapsed || isMobile) && (
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-[#172522]">{displayName}</p>
-                <p className="truncate text-[11px] text-[#687A76]">{displayEmail}</p>
-              </div>
-            )}
-          </button>
-
-          {accountMenuOpen && (
-            <div className="absolute bottom-14 left-0 z-30 w-52 rounded-2xl border border-[#E5EFEB] bg-white p-1.5 shadow-xl">
-              <Link
-                to="/app/settings?tab=profile"
-                onClick={() => setAccountMenuOpen(false)}
-                className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#172522] hover:bg-[#F6FCFA]"
-              >
-                <Settings className="h-3.5 w-3.5 text-[#687A76]" />
-                Account Settings
-              </Link>
-              <Link
-                to="/"
-                onClick={() => setAccountMenuOpen(false)}
-                className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#172522] hover:bg-[#F6FCFA]"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-[#687A76]" />
-                Public Website
-              </Link>
-              <button
-                type="button"
-                onClick={handleSidebarSignOut}
-                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-[#B4323B] hover:bg-[#FDF0F1]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Sign Out
-              </button>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -301,15 +250,6 @@ export const AppLayout: React.FC = () => {
                 className="h-9 w-56 rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] pl-8 pr-3 text-xs text-[#172522] placeholder:text-[#687A76] focus:border-[#5ED6C1] focus:bg-white focus:outline-none"
               />
             </form>
-
-            <Link to="/app/new-scan">
-              <PrimaryButton size="sm" pill={false}>
-                <PlusCircle className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">New Scan</span>
-                <span className="sm:hidden">Scan</span>
-              </PrimaryButton>
-            </Link>
-
             <UserProfileDropdown />
           </div>
         </header>

@@ -231,9 +231,6 @@ export const SettingsPage: React.FC = () => {
                   readOnly
                   className="mt-1.5 h-10 w-full rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] px-3.5 text-sm text-[#687A76] cursor-not-allowed"
                 />
-                <p className="mt-1 text-[11px] text-[#687A76]">
-                  Primary account email is managed through your Supabase Auth identity.
-                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-3">

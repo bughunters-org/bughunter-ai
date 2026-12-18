@@ -111,14 +111,6 @@ export const LoginPage: React.FC = () => {
           );
         })()}
 
-        {sessionExpired && (
-          <VerificationNotice
-            variant="config"
-            title="Session ended or expired"
-            description="Please sign in again to continue accessing your workspace."
-          />
-        )}
-
         <FormError message={formError} />
 
         <AuthForm onSubmit={handleSubmit}>
