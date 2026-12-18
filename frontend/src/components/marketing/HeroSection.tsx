@@ -5,6 +5,8 @@ import { ArrowRight, Sparkles, ShieldCheck, GitPullRequest } from 'lucide-react'
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 import { LaptopMockup, MobileMockup } from '@/components/mockups/DeviceMockups';
 import { useAuth } from '@/context/AuthContext';
+import laptopScreenshot from './laptop.jpg';
+import phoneScreenshot from './phone.jpg';
 
 export const HeroSection: React.FC = () => {
   const { isAuthenticated } = useAuth();
@@ -114,11 +116,11 @@ export const HeroSection: React.FC = () => {
 
           {/* Main Centered Laptop + Overlapping Right Mobile */}
           <div className="relative mx-auto w-full max-w-[820px] pr-4 sm:pr-10 md:pr-14">
-            <LaptopMockup className="w-full" />
+            <LaptopMockup screenshotSrc={laptopScreenshot} className="w-full" />
 
             {/* Overlapping Mobile Mockup on Right */}
             <div className="absolute -bottom-3 right-0 sm:right-1 md:-right-4 z-10 w-[26%] max-w-[205px] min-w-[100px]">
-              <MobileMockup className="w-full" />
+              <MobileMockup screenshotSrc={phoneScreenshot} className="w-full" />
             </div>
           </div>
         </motion.div>
