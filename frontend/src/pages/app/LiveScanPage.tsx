@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Globe, Clock, ArrowRight, CheckCircle2, XCircle } from 'lucide-react';
+import { Globe, Clock, ArrowRight, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { backendApi } from '@/services/backendApi';
 import { ScanPageRecord, ViewportOption } from '@/types';
@@ -84,6 +84,26 @@ export const LiveScanPage: React.FC = () => {
     );
   }
 
+  const isCancelled = activeScan.rawStatus === 'cancelled';
+  const isFailed = activeScan.status === 'failed' && !isCancelled;
+
+  const pageHeading = (() => {
+    const noun =
+      activeScan.targetType === 'upload'
+        ? 'Source scan'
+        : activeScan.targetType === 'github'
+          ? 'Repository scan'
+          : 'Website scan';
+    if (activeScan.status === 'completed') return `${noun} completed.`;
+    if (isCancelled) return `${noun} cancelled.`;
+    if (isFailed) return `${noun} failed.`;
+    return activeScan.targetType === 'upload'
+      ? 'Source analysis in progress.'
+      : activeScan.targetType === 'github'
+        ? 'Repository analysis in progress.'
+        : 'Website audit in progress.';
+  })();
+
   const overallProgress = Math.round(
     activeScan.modules.reduce((acc, m) => acc + m.progress, 0) /
       Math.max(1, activeScan.modules.length)
@@ -104,20 +124,14 @@ export const LiveScanPage: React.FC = () => {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#172522]">
-            {activeScan.targetType === 'upload'
-              ? activeScan.status === 'completed'
-                ? 'Source scan completed.'
-                : 'Source analysis in progress.'
-              : activeScan.targetType === 'github'
-                ? activeScan.status === 'completed'
-                  ? 'Repository scan completed.'
-                  : 'Repository analysis in progress.'
-                : activeScan.status === 'completed'
-                  ? 'Website scan completed.'
-                  : 'Website audit in progress.'}
+            {pageHeading}
           </h1>
           <p className="mt-1 text-sm text-[#687A76]">
-            Monitor analysis progress and review any findings detected by the backend.
+            {isFailed
+              ? 'The scan stopped before completion. Review the error details below or retry the scan.'
+              : isCancelled
+                ? 'This scan was cancelled before completion.'
+                : 'Monitor analysis progress and review any findings detected by the backend.'}
           </p>
         </div>
 
@@ -145,15 +159,6 @@ export const LiveScanPage: React.FC = () => {
           </Link>
         </div>
       </div>
-
-      {activeScan.status === 'failed' && activeScan.errorMessage && (
-        <div
-          role="alert"
-          className="rounded-xl border border-[#F2C6C9] bg-[#FFF7F7] px-4 py-3 text-sm text-[#8F242B]"
-        >
-          <strong>Scan could not finish:</strong> {activeScan.errorMessage}
-        </div>
-      )}
 
       {/* Scan Overview Banner */}
       <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-6 shadow-card">
@@ -187,10 +192,31 @@ export const LiveScanPage: React.FC = () => {
 
         <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-[#E5EFEB]">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[#5ED6C1] to-[#167F70] transition-all duration-500"
+            className={
+              activeScan.status === 'failed'
+                ? 'h-full rounded-full bg-[#E45C64] transition-all duration-500'
+                : 'h-full rounded-full bg-gradient-to-r from-[#5ED6C1] to-[#167F70] transition-all duration-500'
+            }
             style={{ width: `${overallProgress}%` }}
           />
         </div>
+
+        {(isFailed || isCancelled) && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#F6CED1] bg-[#FDF4F5] px-4 py-3 text-xs text-[#9E2A31]">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#E45C64]" />
+            <div>
+              <p className="font-semibold">
+                {isCancelled ? 'Scan cancelled' : 'Scan failed'}
+              </p>
+              <p className="mt-0.5 text-[#7A3237]">
+                {activeScan.errorMessage ||
+                  (isCancelled
+                    ? 'The scan was cancelled before completion.'
+                    : 'An unexpected error interrupted this scan.')}
+              </p>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Five Module Progress Cards */}
@@ -237,7 +263,13 @@ export const LiveScanPage: React.FC = () => {
             <div className="mt-4 space-y-3 max-h-64 overflow-y-auto pr-1">
               {feedEvents.map((event) => (
                 <div key={event.label} className="flex items-start gap-2.5 text-xs">
-                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
+                  {event.status === 'failed' ? (
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#E45C64]" />
+                  ) : event.status === 'pending' ? (
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#687A76]" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#167F70]" />
+                  )}
                   <span className="font-mono text-[11px] capitalize text-[#687A76] shrink-0">
                     {event.status}
                   </span>

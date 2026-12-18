@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -25,12 +26,17 @@ T = TypeVar("T")
 _NETWORK_ATTEMPTS = 3
 
 
-def _is_winsock_would_block(error: BaseException) -> bool:
+def _is_transient_would_block(error: BaseException) -> bool:
     current: BaseException | None = error
+    eagain_values = {errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)}
     while current is not None:
         if getattr(current, "winerror", None) == 10035:
             return True
+        if getattr(current, "errno", None) in eagain_values:
+            return True
         if isinstance(current, OSError) and current.args and current.args[0] == 10035:
+            return True
+        if "resource temporarily unavailable" in str(current).lower():
             return True
         current = current.__cause__ or current.__context__
     return False
@@ -41,7 +47,7 @@ async def _with_network_retries(operation: Callable[[], Awaitable[T]]) -> T:
         try:
             return await operation()
         except (httpx.TransportError, OSError) as exc:
-            retryable = isinstance(exc, httpx.TimeoutException) or _is_winsock_would_block(exc)
+            retryable = isinstance(exc, httpx.TimeoutException) or _is_transient_would_block(exc)
             if not retryable or attempt == _NETWORK_ATTEMPTS - 1:
                 raise
             await asyncio.sleep(0.2 * (2**attempt))
@@ -163,6 +169,17 @@ class PageAnalyzer(HTMLParser):
                 self.has_title = True
 
 
+def _format_scan_failure_message(exc: BaseException) -> str:
+    """Build a concise user-facing error message for unexpected scan failures."""
+    raw = str(exc).strip() or type(exc).__name__
+    if _is_transient_would_block(exc):
+        return (
+            "Temporary connection or resource limit encountered while auditing "
+            f"({raw}). Please retry the scan."
+        )
+    return raw
+
+
 async def _analyze_linked_assets(
     client: httpx.AsyncClient,
     analyzer: PageAnalyzer,
@@ -173,6 +190,7 @@ async def _analyze_linked_assets(
     from .source_scanner import _analyze_source, redact_source_secrets
 
     supported_extensions = {".cjs", ".css", ".js", ".mjs", ".scss"}
+    asset_semaphore = asyncio.Semaphore(4)
 
     async def analyze_asset(asset_url: str) -> list[dict[str, object]]:
         path = urlparse(asset_url).path
@@ -203,7 +221,8 @@ async def _analyze_linked_assets(
                 return response.status_code, b"".join(content_chunks)
 
         try:
-            status_code, body = await _with_network_retries(fetch_asset)
+            async with asset_semaphore:
+                status_code, body = await _with_network_retries(fetch_asset)
         except (httpx.HTTPError, OSError) as exc:
             if testing_modules.get("functional", True):
                 return [
@@ -724,15 +743,18 @@ async def run_scan_job(
             },
         )
     except Exception as exc:
-        await run_db(
-            scanner_update_scan,
-            scan_id,
-            {
-                "status": "failed",
-                "error_message": str(exc),
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-            },
-        )
+        try:
+            await run_db(
+                scanner_update_scan,
+                scan_id,
+                {
+                    "status": "failed",
+                    "error_message": _format_scan_failure_message(exc),
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+        except Exception:
+            pass
     finally:
         if visual_tester:
             await visual_tester.close()
