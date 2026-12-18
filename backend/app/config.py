@@ -5,18 +5,18 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-BACKEND_ENV_PATH = BACKEND_DIR / ".env"
+PROJECT_ENV_PATH = BACKEND_DIR.parent / ".env"
 
 _env_loaded = False
 
 
 def load_backend_env(*, force: bool = False) -> None:
-    """Load `backend/.env` without overriding deployment environment variables."""
+    """Load the project-root `.env` without overriding deployment environment variables."""
     global _env_loaded
     if _env_loaded and not force:
         return
-    if BACKEND_ENV_PATH.is_file():
-        load_dotenv(dotenv_path=BACKEND_ENV_PATH, override=False)
+    if PROJECT_ENV_PATH.is_file():
+        load_dotenv(dotenv_path=PROJECT_ENV_PATH, override=False)
     _env_loaded = True
 
 
@@ -46,7 +46,7 @@ def _clean_env_value(name: str) -> str | None:
 
 
 def get_supabase_settings() -> SupabaseSettings:
-    """Read Supabase server settings from `backend/.env` or process environment."""
+    """Read Supabase server settings from the project `.env` or process environment."""
     load_backend_env()
     return SupabaseSettings(
         url=_clean_env_value("SUPABASE_URL"),

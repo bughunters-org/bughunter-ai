@@ -1,14 +1,12 @@
 # BugHunter AI — Supabase Authentication & Environment Setup Guide
 
 ## 1. Centralized Environment Architecture
-All local environment files live inside `backend/` so configuration stays centralized while keeping public and private variables strictly separated:
+Use one `.env` file in the project root for both services. The backend reads its server-side settings from it, while Vite reads only explicitly allowlisted public settings:
 
-| File | Tracked by Git? | Purpose | Variables |
-| --- | --- | --- | --- |
-| `backend/.env` | **No** (gitignored) | Private backend secrets | `SUPABASE_URL`, `SUPABASE_SECRET_KEY` |
-| `backend/.env.frontend` | **No** (gitignored) | Public browser config loaded by Vite | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL` |
-| `backend/.env.example` | **Yes** | Template for `backend/.env` | Empty placeholders |
-| `backend/.env.frontend.example` | **Yes** | Template for `backend/.env.frontend` | Empty Supabase placeholders + `http://localhost:8000` |
+| File | Tracked by Git? | Purpose |
+| --- | --- | --- |
+| `.env` | **No** (gitignored) | Local backend secrets and frontend settings |
+| `.env.example` | **Yes** | Template for the project-root `.env` |
 
 ### Public vs. Private Variables
 - **Public (safe for browser bundle via `VITE_*` allowlist in `frontend/vite.config.ts`)**:
@@ -19,24 +17,20 @@ All local environment files live inside `backend/` so configuration stays centra
   - `SUPABASE_URL`: Server-side Supabase project URL.
   - `SUPABASE_SECRET_KEY`: Privileged Supabase secret / service-role key.
 
-> `frontend/vite.config.ts` explicitly parses `backend/.env.frontend` and injects only the allowlisted `VITE_*` keys. It never reads `backend/.env`, so `SUPABASE_SECRET_KEY` cannot enter the frontend bundle.
+> `frontend/vite.config.ts` explicitly parses the project-root `.env` and injects only the allowlisted `VITE_*` keys. `SUPABASE_SECRET_KEY` is not allowlisted and cannot enter the frontend bundle through this configuration. Treat every `VITE_*` value as public.
 
 ---
 
 ## 2. Adding Supabase Project Credentials Later
-1. Copy or fill in the centralized files inside `backend/`:
-   - **`backend/.env`**:
-     ```env
-     SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
-     SUPABASE_SECRET_KEY=YOUR_SUPABASE_SECRET_OR_SERVICE_ROLE_KEY
-     ```
-   - **`backend/.env.frontend`**:
-     ```env
-     VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
-     VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
-     VITE_API_URL=http://localhost:8000
-     ```
-2. **Restart both services** after saving environment edits (Vite injects `import.meta.env.*` at startup/build time, and FastAPI loads `backend/.env` on startup):
+1. Copy the project-root `.env.example` to `.env` and fill in the values:
+   ```env
+   SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+   SUPABASE_SECRET_KEY=YOUR_SUPABASE_SECRET_OR_SERVICE_ROLE_KEY
+   VITE_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+   VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+   VITE_API_URL=http://localhost:8000
+   ```
+2. **Restart both services** after saving environment edits (Vite injects `import.meta.env.*` at startup/build time, and FastAPI loads the project-root `.env` on startup):
    - Frontend: stop `npm run dev` and re-run `cd frontend && npm run dev` (and re-run `npm run build` for production builds).
    - Backend: stop Uvicorn and re-run `cd backend && poetry run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`.
 3. When values are blank, both apps still start safely: the frontend displays an unconfigured notice without simulating authentication, and `backend/app/supabase_client.py` returns `None` without crashing existing SQLite/scanner routes.
@@ -44,8 +38,8 @@ All local environment files live inside `backend/` so configuration stays centra
 ---
 
 ## 3. Deployment Environment Variables
-In production (where gitignored `backend/.env` and `backend/.env.frontend` do not exist):
-- **Frontend hosting (Vercel, Netlify, Cloudflare Pages, etc.)**: set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_API_URL` in the hosting provider's environment settings. `frontend/vite.config.ts` prioritizes `process.env` values over `backend/.env.frontend`.
+In production, the gitignored local `.env` file is not deployed:
+- **Frontend hosting (Vercel, Netlify, Cloudflare Pages, etc.)**: set `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, and `VITE_API_URL` in the hosting provider's environment settings. `frontend/vite.config.ts` prioritizes process environment values over `.env`.
 - **Backend hosting (Render, Fly.io, Cloud Run, Railway, etc.)**: set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in the server environment. `backend/app/config.py` uses `load_dotenv(..., override=False)` so platform environment variables always take precedence.
 
 ---

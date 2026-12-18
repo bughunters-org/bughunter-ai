@@ -45,15 +45,13 @@ function parseEnvFile(filePath: string): Record<string, string> {
 }
 
 export default defineConfig(() => {
-  const backendFrontendEnvPath = path.resolve(__dirname, '../backend/.env.frontend');
-  const centralizedFrontendEnv = parseEnvFile(backendFrontendEnvPath);
+  const projectEnvPath = path.resolve(__dirname, '../.env');
+  const projectEnv = parseEnvFile(projectEnvPath);
 
   const definePublicEnv: Record<string, string> = {};
   for (const key of ALLOWED_PUBLIC_ENV_KEYS) {
-    // Hosting-provider / shell env vars take precedence during deployment,
-    // followed by centralized `backend/.env.frontend`.
     const fromProcess = process.env[key]?.trim();
-    const fromFile = centralizedFrontendEnv[key]?.trim();
+    const fromFile = projectEnv[key]?.trim();
     const value = fromProcess || fromFile || '';
     definePublicEnv[`import.meta.env.${key}`] = JSON.stringify(value);
   }

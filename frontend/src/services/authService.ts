@@ -107,24 +107,22 @@ export function mapAuthError(err: unknown): string {
   return message;
 }
 
+const NOT_CONFIGURED_ERROR = import.meta.env.DEV
+  ? 'Supabase authentication is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to the project-root .env and restart the dev server.'
+  : 'Authentication is currently unavailable due to a configuration error.';
+
 export function getAuthConfigNotice(): { title: string; description: string } {
   if (import.meta.env.DEV) {
     return {
       title: 'Supabase Auth is not configured',
-      description:
-        'Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to backend/.env.frontend and restart the dev server to enable authentication.',
+      description: NOT_CONFIGURED_ERROR
     };
   }
   return {
     title: 'Authentication configuration error',
-    description:
-      'Authentication is currently unavailable due to missing configuration. Please contact your administrator.',
+    description: NOT_CONFIGURED_ERROR,
   };
 }
-
-const NOT_CONFIGURED_ERROR = import.meta.env.DEV
-  ? 'Supabase authentication is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to backend/.env.frontend and restart the dev server.'
-  : 'Authentication is currently unavailable due to a configuration error.';
 
 export const authService = {
   isConfigured(): boolean {
