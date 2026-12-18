@@ -11,9 +11,14 @@ import httpx
 from fastapi import HTTPException, status
 from supabase import Client
 
-from .ai_service import generate_repair_with_ai, investigate_finding_with_ai
+from .ai_service import (
+    generate_repair_with_ai,
+    has_configured_ai_provider,
+    investigate_finding_with_ai,
+)
 from .auth import AuthenticatedUser
 from .config import get_nvidia_api_key
+from .screenshot_service import temp_screenshot_store
 from .github_service import create_repair_branch_and_pr, fetch_file_content
 from .schemas import (
     AIInvestigationCreate,
@@ -81,7 +86,34 @@ def _to_user_settings(row: dict[str, Any]) -> UserSettingsResponse:
     )
 
 
+_VISUAL_METADATA_COLUMN_AVAILABLE: bool | None = None
+
+
+def _sanitize_visual_metadata(meta: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Keep only structured non-binary metadata for Supabase PostgreSQL persistence."""
+    if not meta:
+        return None
+    cleaned: dict[str, Any] = {}
+    if meta.get("viewport"):
+        cleaned["viewport"] = str(meta["viewport"])
+    if isinstance(meta.get("bounding_box"), dict):
+        cleaned["bounding_box"] = meta["bounding_box"]
+    if isinstance(meta.get("evidence"), dict):
+        cleaned["evidence"] = {
+            k: v
+            for k, v in meta["evidence"].items()
+            if k not in ("screenshot_data_url", "raw_png_bytes", "diff_bytes")
+        }
+    if meta.get("detection_source") in ("deterministic", "ai_recommendation"):
+        cleaned["detection_source"] = meta["detection_source"]
+    if meta.get("suggested_repair"):
+        cleaned["suggested_repair"] = str(meta["suggested_repair"])
+    return cleaned or None
+
+
 def _to_scan(row: dict[str, Any]) -> ScanResponse:
+    raw_config = dict(row.get("scan_config") or {})
+    raw_config.pop("_finding_visual_meta", None)
     return ScanResponse(
         id=str(row["id"]),
         user_id=str(row["user_id"]),
@@ -89,7 +121,7 @@ def _to_scan(row: dict[str, Any]) -> ScanResponse:
         status=row["status"],
         progress=int(row.get("progress", 0)),
         testing_modules=row.get("testing_modules") or {},
-        scan_config=row.get("scan_config") or {},
+        scan_config=raw_config,
         authorized_at=row.get("authorized_at"),
         pages_discovered=int(row.get("pages_discovered", 0)),
         pages_tested=int(row.get("pages_tested", 0)),
@@ -136,8 +168,15 @@ def _to_investigation(row: dict[str, Any]) -> AIInvestigationResponse:
 def _to_finding(
     row: dict[str, Any],
     latest_investigation: AIInvestigationResponse | None = None,
+    fallback_visual_meta: dict[str, Any] | None = None,
 ) -> FindingResponse:
     confidence = row.get("confidence")
+    meta = row.get("visual_metadata") or fallback_visual_meta or {}
+    if not isinstance(meta, dict):
+        meta = {}
+    detection_source = meta.get("detection_source")
+    if detection_source not in ("deterministic", "ai_recommendation"):
+        detection_source = None
     return FindingResponse(
         id=str(row["id"]),
         scan_id=str(row["scan_id"]),
@@ -148,6 +187,11 @@ def _to_finding(
         description=row["description"],
         affected_url=row["affected_url"],
         element_selector=row.get("element_selector"),
+        viewport=meta.get("viewport"),
+        bounding_box=meta.get("bounding_box") if isinstance(meta.get("bounding_box"), dict) else None,
+        evidence=meta.get("evidence") if isinstance(meta.get("evidence"), dict) else None,
+        detection_source=detection_source,
+        suggested_repair=meta.get("suggested_repair"),
         confidence=float(confidence) if confidence is not None else None,
         status=row["status"],
         created_at=str(row["created_at"]),
@@ -530,6 +574,29 @@ def scanner_upsert_scan_page(
     return str(res.data[0]["id"])
 
 
+def _save_finding_visual_meta_fallback(
+    client: Client, scan_id: str, finding_id: str, meta: dict[str, Any]
+) -> None:
+    try:
+        scan_res = (
+            client.table("scans")
+            .select("scan_config")
+            .eq("id", scan_id)
+            .limit(1)
+            .execute()
+        )
+        if not scan_res.data:
+            return
+        cfg = dict(scan_res.data[0].get("scan_config") or {})
+        meta_map = dict(cfg.get("_finding_visual_meta") or {})
+        if len(meta_map) < 250:
+            meta_map[finding_id] = meta
+            cfg["_finding_visual_meta"] = meta_map
+            client.table("scans").update({"scan_config": cfg}).eq("id", scan_id).execute()
+    except Exception:
+        pass
+
+
 def scanner_insert_finding_and_investigation(
     *,
     scan_id: str,
@@ -546,33 +613,93 @@ def scanner_insert_finding_and_investigation(
     recommended_solution: str | None,
     repair_prompt: str | None,
     create_investigation: bool,
+    viewport: str | None = None,
+    bounding_box: dict[str, Any] | None = None,
+    evidence: dict[str, Any] | None = None,
+    detection_source: str | None = None,
+    suggested_repair: str | None = None,
+    pre_generated_investigation: dict[str, Any] | None = None,
 ) -> str:
+    global _VISUAL_METADATA_COLUMN_AVAILABLE
     client = require_supabase_client()
     now = _now_iso()
-    finding_res = (
-        client.table("findings")
-        .insert(
-            {
-                "scan_id": scan_id,
-                "page_id": page_id,
-                "category": category,
-                "severity": severity,
-                "title": title,
-                "description": description,
-                "affected_url": affected_url,
-                "element_selector": element_selector,
-                "confidence": confidence,
-                "status": "open",
-                "created_at": now,
-                "updated_at": now,
-            }
-        )
-        .execute()
+    visual_meta = _sanitize_visual_metadata(
+        {
+            "viewport": viewport,
+            "bounding_box": bounding_box,
+            "evidence": evidence,
+            "detection_source": detection_source,
+            "suggested_repair": suggested_repair,
+        }
     )
-    finding_id = str(finding_res.data[0]["id"])
 
-    if create_investigation and get_nvidia_api_key():
+    base_payload: dict[str, Any] = {
+        "scan_id": scan_id,
+        "page_id": page_id,
+        "category": category,
+        "severity": severity,
+        "title": title,
+        "description": description,
+        "affected_url": affected_url,
+        "element_selector": element_selector,
+        "confidence": confidence,
+        "status": "open",
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    used_fallback = False
+    if visual_meta is not None and _VISUAL_METADATA_COLUMN_AVAILABLE is not False:
         try:
+            finding_res = (
+                client.table("findings")
+                .insert({**base_payload, "visual_metadata": visual_meta})
+                .execute()
+            )
+            _VISUAL_METADATA_COLUMN_AVAILABLE = True
+        except Exception as exc:
+            err_text = str(exc).lower()
+            if "visual_metadata" in err_text or "pgrst204" in err_text or "column" in err_text:
+                _VISUAL_METADATA_COLUMN_AVAILABLE = False
+                used_fallback = True
+                finding_res = client.table("findings").insert(base_payload).execute()
+            else:
+                raise
+    else:
+        used_fallback = visual_meta is not None
+        finding_res = client.table("findings").insert(base_payload).execute()
+
+    finding_id = str(finding_res.data[0]["id"])
+    if used_fallback and visual_meta is not None:
+        _save_finding_visual_meta_fallback(client, scan_id, finding_id, visual_meta)
+
+    if pre_generated_investigation:
+        try:
+            client.table("ai_investigations").insert(
+                {
+                    "finding_id": finding_id,
+                    "probable_cause": pre_generated_investigation.get("probable_cause") or probable_cause,
+                    "impact": pre_generated_investigation.get("impact") or impact,
+                    "recommended_solution": (
+                        pre_generated_investigation.get("recommended_solution")
+                        or recommended_solution
+                    ),
+                    "repair_prompt": pre_generated_investigation.get("repair_prompt") or repair_prompt,
+                    "suggested_code": pre_generated_investigation.get("suggested_code") or suggested_repair or "",
+                    "confidence": pre_generated_investigation.get("confidence", confidence),
+                    "model_name": pre_generated_investigation.get("model_name"),
+                    "status": "completed",
+                }
+            ).execute()
+        except Exception:
+            pass
+    elif create_investigation and has_configured_ai_provider():
+        try:
+            shot_pair = (
+                temp_screenshot_store.get_screenshot_bytes(scan_id, viewport)
+                if viewport
+                else None
+            )
             ai_res = investigate_finding_with_ai(
                 title=title,
                 category=category,
@@ -580,6 +707,11 @@ def scanner_insert_finding_and_investigation(
                 description=description,
                 affected_url=affected_url,
                 element_selector=element_selector,
+                viewport=viewport,
+                bounding_box=bounding_box,
+                evidence=evidence,
+                screenshot_bytes=shot_pair[0] if shot_pair else None,
+                screenshot_mime_type=shot_pair[1].mime_type if shot_pair else "image/webp",
             )
             client.table("ai_investigations").insert(
                 {
@@ -624,6 +756,25 @@ def _load_latest_investigations(
     return latest
 
 
+def _load_fallback_visual_meta_by_scan(
+    client: Client, scan_ids: list[str]
+) -> dict[str, dict[str, Any]]:
+    if not scan_ids:
+        return {}
+    try:
+        res = client.table("scans").select("id,scan_config").in_("id", scan_ids).execute()
+    except Exception:
+        return {}
+    merged: dict[str, dict[str, Any]] = {}
+    for row in res.data or []:
+        cfg = row.get("scan_config") or {}
+        if isinstance(cfg, dict) and isinstance(cfg.get("_finding_visual_meta"), dict):
+            for fid, meta in cfg["_finding_visual_meta"].items():
+                if isinstance(meta, dict):
+                    merged[str(fid)] = meta
+    return merged
+
+
 def list_findings(
     user_id: str,
     *,
@@ -654,14 +805,30 @@ def list_findings(
     res = query.order("created_at", desc=True).execute()
     rows = res.data or []
     latest_map = _load_latest_investigations(client, [str(r["id"]) for r in rows])
-    return [_to_finding(r, latest_map.get(str(r["id"]))) for r in rows]
+    fallback_meta = _load_fallback_visual_meta_by_scan(
+        client,
+        list({str(r["scan_id"]) for r in rows if not r.get("visual_metadata")}),
+    )
+    return [
+        _to_finding(
+            r,
+            latest_map.get(str(r["id"])),
+            fallback_meta.get(str(r["id"])),
+        )
+        for r in rows
+    ]
 
 
 def get_finding(user_id: str, finding_id: str) -> FindingResponse:
     client = require_supabase_client()
     row = _get_owned_finding_row(client, finding_id, user_id)
     latest_map = _load_latest_investigations(client, [finding_id])
-    return _to_finding(row, latest_map.get(finding_id))
+    fallback = None
+    if not row.get("visual_metadata"):
+        fallback = _load_fallback_visual_meta_by_scan(client, [str(row["scan_id"])]).get(
+            finding_id
+        )
+    return _to_finding(row, latest_map.get(finding_id), fallback)
 
 
 def update_finding(
@@ -723,9 +890,20 @@ def create_investigation(
 def generate_investigation_for_finding(
     user_id: str, finding_id: str
 ) -> AIInvestigationResponse:
-    """Run a real NVIDIA NIM AI investigation for a finding and persist it."""
+    """Run a real AI investigation (Gemini multimodal / NVIDIA NIM) for a finding and persist it."""
     client = require_supabase_client()
     finding = _get_owned_finding_row(client, finding_id, user_id)
+    meta = finding.get("visual_metadata")
+    if not isinstance(meta, dict):
+        meta = _load_fallback_visual_meta_by_scan(client, [str(finding["scan_id"])]).get(
+            finding_id, {}
+        )
+    viewport = meta.get("viewport") if isinstance(meta, dict) else None
+    shot_pair = (
+        temp_screenshot_store.get_screenshot_bytes(str(finding["scan_id"]), str(viewport))
+        if viewport
+        else None
+    )
 
     ai_res = investigate_finding_with_ai(
         title=str(finding["title"]),
@@ -734,6 +912,11 @@ def generate_investigation_for_finding(
         description=str(finding["description"]),
         affected_url=str(finding["affected_url"]),
         element_selector=finding.get("element_selector"),
+        viewport=str(viewport) if viewport else None,
+        bounding_box=meta.get("bounding_box") if isinstance(meta, dict) else None,
+        evidence=meta.get("evidence") if isinstance(meta, dict) else None,
+        screenshot_bytes=shot_pair[0] if shot_pair else None,
+        screenshot_mime_type=shot_pair[1].mime_type if shot_pair else "image/webp",
     )
 
     res = (

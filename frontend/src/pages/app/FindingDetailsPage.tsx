@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { backendApi } from '@/services/backendApi';
 import { SeverityBadge, StatusBadge } from '@/components/ui/Badges';
 import { ScreenshotPreview } from '@/components/app/ScreenshotPreview';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
@@ -23,8 +24,37 @@ export const FindingDetailsPage: React.FC = () => {
   const navigate = useNavigate();
   const { findings, createRepairFromFinding, regenerateInvestigation, updateFindingStatus } =
     useApp();
+  const [tempScreenshotUrl, setTempScreenshotUrl] = useState<string | null>(null);
 
   const finding = findings.find((f) => f.id === findingId) ?? findings[0];
+  const findingScanId = finding?.scanId;
+  const findingViewport = finding?.viewport;
+
+  useEffect(() => {
+    let active = true;
+    let currentUrl: string | null = null;
+    if (!findingScanId || !findingViewport) {
+      setTempScreenshotUrl(null);
+      return;
+    }
+    backendApi
+      .fetchTemporaryScreenshotObjectUrl(findingScanId, findingViewport)
+      .then((url) => {
+        if (!active) {
+          if (url) URL.revokeObjectURL(url);
+          return;
+        }
+        currentUrl = url;
+        setTempScreenshotUrl(url);
+      })
+      .catch(() => {
+        if (active) setTempScreenshotUrl(null);
+      });
+    return () => {
+      active = false;
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [findingScanId, findingViewport]);
 
   if (!finding) {
     return (
@@ -68,8 +98,15 @@ export const FindingDetailsPage: React.FC = () => {
           <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-6 space-y-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-[#EDFBF7] border border-[#CBEFE6] px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[#167F70]">
-                Confirmed Observed Evidence
+                {finding.detectionSource === 'ai_recommendation'
+                  ? 'AI UX Recommendation'
+                  : 'Confirmed Observed Evidence'}
               </span>
+              {finding.viewport && (
+                <span className="rounded-full border border-[#E5EFEB] bg-[#F6FCFA] px-2.5 py-0.5 text-[11px] font-medium capitalize text-[#687A76]">
+                  {finding.viewport}
+                </span>
+              )}
               <SeverityBadge severity={finding.severity} />
               <StatusBadge status={finding.status} />
               <select
@@ -126,7 +163,8 @@ export const FindingDetailsPage: React.FC = () => {
           {/* Screenshot */}
           <ScreenshotPreview
             title={finding.confirmedEvidence.screenshotPlaceholderLabel}
-            viewport="desktop"
+            src={tempScreenshotUrl ?? undefined}
+            viewport={finding.viewport ?? 'desktop'}
           />
 
           {/* Browser Console Logs */}

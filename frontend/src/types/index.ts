@@ -108,6 +108,13 @@ export interface DiffLine {
   content: string;
 }
 
+export interface FindingBoundingBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface Finding {
   id: string;
   scanId: string;
@@ -119,6 +126,11 @@ export interface Finding {
   status: FindingStatus;
   detectedAt: string;
   description: string;
+  viewport?: ViewportOption;
+  boundingBox?: FindingBoundingBox;
+  detectionSource?: 'deterministic' | 'ai_recommendation';
+  suggestedRepair?: string;
+  evidenceDetails?: Record<string, unknown>;
   confirmedEvidence: {
     summary: string;
     consoleLogs: string[];

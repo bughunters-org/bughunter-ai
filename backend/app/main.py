@@ -1,9 +1,10 @@
 import asyncio
+import json
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from .auth import AuthenticatedUser, get_current_user
 from .config import load_backend_env
@@ -35,7 +36,13 @@ from .db import (
     update_repair,
     update_user_settings,
 )
+from .scan_events import scan_event_bus
 from .scanner import run_scan_job
+from .screenshot_service import (
+    compare_screenshots_with_pixelmatch,
+    temp_screenshot_store,
+    to_data_url,
+)
 from .source_scanner import (
     MAX_ARCHIVE_BYTES,
     parse_github_repository,
@@ -62,8 +69,10 @@ from .schemas import (
     TestingModulesConfig,
     UserSettingsResponse,
     UserSettingsUpdate,
+    VisualCompareResponse,
 )
 from .supabase_client import is_supabase_configured
+from .visual_tester import TargetValidationError, VIEWPORT_SPECS, validate_scan_target_url
 
 # Keep references to active background scan tasks so they are not garbage-collected
 _ACTIVE_TASKS: set[asyncio.Task] = set()
@@ -75,6 +84,7 @@ async def lifespan(_: FastAPI):
     yield
     for task in list(_ACTIVE_TASKS):
         task.cancel()
+    temp_screenshot_store.cleanup_all()
 
 
 app = FastAPI(
@@ -196,6 +206,12 @@ async def post_scan(payload: ScanCreate, current_user: AuthenticatedUser = Depen
             detail="Upload scans must use the /api/scans/upload endpoint.",
         )
 
+    if payload.target_type == "website":
+        try:
+            validate_scan_target_url(str(payload.website_url))
+        except TargetValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     if payload.target_type == "github":
         try:
             owner, repository = parse_github_repository(
@@ -219,6 +235,12 @@ async def post_scan(payload: ScanCreate, current_user: AuthenticatedUser = Depen
         )
 
     scan = await run_db(create_scan, current_user.id, payload)
+
+    if payload.target_type == "website":
+        try:
+            validate_scan_target_url(str(payload.website_url))
+        except TargetValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if payload.target_type == "github":
         task = asyncio.create_task(
@@ -338,7 +360,14 @@ async def post_cancel_scan(
     scan_id: str,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ScanResponse:
-    return await run_db(cancel_scan, current_user.id, scan_id)
+    scan = await run_db(cancel_scan, current_user.id, scan_id)
+    scan_event_bus.publish(
+        scan_id,
+        "scan_cancelled",
+        {"scan_id": scan_id, "message": "Scan cancelled by user."},
+    )
+    temp_screenshot_store.cleanup_scan(scan_id)
+    return scan
 
 
 @app.delete("/api/scans/{scan_id}", status_code=204)
@@ -347,6 +376,163 @@ async def delete_scan_by_id(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> None:
     await run_db(delete_scan, current_user.id, scan_id)
+    temp_screenshot_store.cleanup_scan(scan_id)
+    scan_event_bus.clear_scan(scan_id)
+
+
+@app.get("/api/scans/{scan_id}/events")
+async def stream_scan_events(
+    scan_id: str,
+    request: Request,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> StreamingResponse:
+    scan = await run_db(get_scan, current_user.id, scan_id)
+    snapshot, queue, already_terminal, unsubscribe = scan_event_bus.subscribe(scan_id)
+
+    def _format_sse(event_obj: dict[str, object]) -> str:
+        payload = json.dumps(event_obj)
+        return f"id: {event_obj.get('id', '')}\nevent: {event_obj.get('type', 'message')}\ndata: {payload}\n\n"
+
+    async def event_generator():
+        try:
+            for item in snapshot:
+                yield _format_sse(item)
+
+            if scan.status in ("completed", "failed", "cancelled") and not already_terminal:
+                for vp in (scan.scan_config.get("viewports") or ["desktop", "tablet", "mobile"]):
+                    shot = temp_screenshot_store.get_screenshot_bytes(scan_id, str(vp))
+                    if shot is not None:
+                        img_bytes, entry = shot
+                        yield _format_sse(
+                            {
+                                "id": f"snapshot-{vp}",
+                                "type": "screenshot_preview",
+                                "timestamp": scan.completed_at or scan.created_at,
+                                "data": {
+                                    "viewport": entry.viewport,
+                                    "page_url": entry.page_url,
+                                    "mime_type": entry.mime_type,
+                                    "image_data_url": to_data_url(img_bytes, entry.mime_type),
+                                    "annotated": entry.annotated,
+                                    "findings_count": entry.findings_count,
+                                },
+                            }
+                        )
+                terminal_type = (
+                    "scan_completed"
+                    if scan.status == "completed"
+                    else "scan_cancelled"
+                    if scan.status == "cancelled"
+                    else "scan_failed"
+                )
+                yield _format_sse(
+                    {
+                        "id": "terminal",
+                        "type": terminal_type,
+                        "timestamp": scan.completed_at or scan.created_at,
+                        "data": {
+                            "scan_id": scan.id,
+                            "status": scan.status,
+                            "progress": scan.progress,
+                            "pages_tested": scan.pages_tested,
+                            "pages_discovered": scan.pages_discovered,
+                            "pages_skipped": scan.pages_skipped,
+                            "total_issues": scan.total_issues,
+                            "error_message": scan.error_message,
+                        },
+                    }
+                )
+                return
+
+            if already_terminal:
+                return
+
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event_obj = await asyncio.wait_for(queue.get(), timeout=10.0)
+                    yield _format_sse(event_obj)
+                    if event_obj.get("type") in ("scan_completed", "scan_failed", "scan_cancelled"):
+                        break
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            unsubscribe()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@app.get("/api/scans/{scan_id}/screenshots/{viewport}")
+async def get_temporary_scan_screenshot(
+    scan_id: str,
+    viewport: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> Response:
+    if viewport not in VIEWPORT_SPECS:
+        raise HTTPException(status_code=400, detail="Unsupported viewport name.")
+    await run_db(get_scan, current_user.id, scan_id)
+    shot = temp_screenshot_store.get_screenshot_bytes(scan_id, viewport)
+    if shot is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Temporary screenshot expired or unavailable for this viewport.",
+        )
+    image_bytes, entry = shot
+    return Response(
+        content=image_bytes,
+        media_type=entry.mime_type,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/visual/compare", response_model=VisualCompareResponse)
+async def post_compare_visual_screenshots(
+    before_image: UploadFile = File(...),
+    after_image: UploadFile = File(...),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> VisualCompareResponse:
+    _ = current_user
+    max_image_bytes = 10 * 1024 * 1024
+    try:
+        before_bytes = await before_image.read(max_image_bytes + 1)
+        after_bytes = await after_image.read(max_image_bytes + 1)
+    finally:
+        await before_image.close()
+        await after_image.close()
+
+    if len(before_bytes) > max_image_bytes or len(after_bytes) > max_image_bytes:
+        raise HTTPException(status_code=413, detail="Comparison image exceeds 10 MB limit.")
+    if not before_bytes or not after_bytes:
+        raise HTTPException(status_code=400, detail="Both before and after screenshots are required.")
+
+    try:
+        result = await asyncio.to_thread(
+            compare_screenshots_with_pixelmatch,
+            before_bytes,
+            after_bytes,
+            output_format="PNG",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid screenshot image: {exc}") from exc
+
+    return VisualCompareResponse(
+        mismatch_pixels=result["mismatch_pixels"],
+        total_pixels=result["total_pixels"],
+        mismatch_percentage=result["mismatch_percentage"],
+        dimensions_matched=result["dimensions_matched"],
+        before_dimensions=result["before_dimensions"],
+        after_dimensions=result["after_dimensions"],
+        diff_data_url=to_data_url(result["diff_bytes"], result["diff_mime_type"]),
+    )
 
 
 @app.get("/api/scans/{scan_id}/pages", response_model=list[ScanPageResponse])

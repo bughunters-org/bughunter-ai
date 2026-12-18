@@ -28,6 +28,7 @@ interface AppContextValue {
   githubAccountHandle: string;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
+  refreshBackendData: () => Promise<void>;
   createScan: (scan: ScanSubmission) => Promise<Scan | null>;
   cancelScan: (scanId: string) => Promise<void>;
   deleteScan: (scanId: string) => Promise<void>;
@@ -490,6 +491,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         githubAccountHandle: repositories[0]?.fullName.split('/')[0] ?? '',
         addToast,
         dismissToast,
+        refreshBackendData,
         createScan,
         cancelScan,
         deleteScan,

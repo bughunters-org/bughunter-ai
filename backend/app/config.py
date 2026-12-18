@@ -5,18 +5,20 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+BACKEND_ENV_PATH = BACKEND_DIR / ".env"
 PROJECT_ENV_PATH = BACKEND_DIR.parent / ".env"
 
 _env_loaded = False
 
 
 def load_backend_env(*, force: bool = False) -> None:
-    """Load the project-root `.env` without overriding deployment environment variables."""
+    """Load backend/project `.env` files without overriding deployment environment variables."""
     global _env_loaded
     if _env_loaded and not force:
         return
-    if PROJECT_ENV_PATH.is_file():
-        load_dotenv(dotenv_path=PROJECT_ENV_PATH, override=False)
+    for env_path in (BACKEND_ENV_PATH, PROJECT_ENV_PATH):
+        if env_path.is_file():
+            load_dotenv(dotenv_path=env_path, override=False)
     _env_loaded = True
 
 
@@ -76,6 +78,18 @@ def get_nvidia_model() -> str:
     """Read NVIDIA NIM model name with a sensible default."""
     load_backend_env()
     return _clean_env_value("NVIDIA_NIM_MODEL") or "meta/llama-3.1-70b-instruct"
+
+
+def get_gemini_api_key() -> str | None:
+    """Read Gemini API key from `.env` or environment."""
+    load_backend_env()
+    return _clean_env_value("GEMINI_API_KEY") or _clean_env_value("GOOGLE_API_KEY")
+
+
+def get_gemini_model() -> str:
+    """Read Gemini model name with a multimodal-capable default."""
+    load_backend_env()
+    return _clean_env_value("GEMINI_MODEL") or "gemini-2.5-flash"
 
 
 def _chat_completions_endpoint(base_url: str) -> str:

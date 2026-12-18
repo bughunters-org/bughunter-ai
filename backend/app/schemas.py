@@ -121,11 +121,26 @@ class FindingResponse(BaseModel):
     description: str
     affected_url: str
     element_selector: str | None = None
+    viewport: str | None = None
+    bounding_box: dict[str, Any] | None = None
+    evidence: dict[str, Any] | None = None
+    detection_source: Literal["deterministic", "ai_recommendation"] | None = None
+    suggested_repair: str | None = None
     confidence: float | None = Field(default=None, ge=0, le=100)
     status: FindingStatus
     created_at: str
     updated_at: str
     latest_investigation: "AIInvestigationResponse | None" = None
+
+
+class VisualCompareResponse(BaseModel):
+    mismatch_pixels: int
+    total_pixels: int
+    mismatch_percentage: float
+    dimensions_matched: bool
+    before_dimensions: dict[str, int]
+    after_dimensions: dict[str, int]
+    diff_data_url: str
 
 
 class FindingUpdate(BaseModel):
