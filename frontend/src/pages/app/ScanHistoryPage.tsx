@@ -12,7 +12,7 @@ export const ScanHistoryPage: React.FC = () => {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [websiteFilter, setWebsiteFilter] = useState('all');
+  const [targetFilter, setTargetFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
   const [severityFilter, setSeverityFilter] = useState('all');
   const [page, setPage] = useState(1);
@@ -26,7 +26,7 @@ export const ScanHistoryPage: React.FC = () => {
   const filteredScans = useMemo(() => {
     return scans.filter((scan) => {
       if (statusFilter !== 'all' && scan.status !== statusFilter) return false;
-      if (websiteFilter !== 'all' && scan.websiteDomain !== websiteFilter) return false;
+      if (targetFilter !== 'all' && scan.websiteDomain !== targetFilter) return false;
       if (dateFilter !== 'all' && scan.date !== dateFilter) return false;
       if (severityFilter !== 'all') {
         const hasMatch = findings.some(
@@ -45,7 +45,7 @@ export const ScanHistoryPage: React.FC = () => {
       }
       return true;
     });
-  }, [scans, findings, statusFilter, websiteFilter, dateFilter, severityFilter, search]);
+  }, [scans, findings, statusFilter, targetFilter, dateFilter, severityFilter, search]);
 
   const totalPages = Math.max(1, Math.ceil(filteredScans.length / pageSize));
   const paginated = filteredScans.slice((page - 1) * pageSize, page * pageSize);
@@ -56,7 +56,7 @@ export const ScanHistoryPage: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl font-bold text-[#172522]">Your scan history.</h1>
           <p className="mt-1 text-sm text-[#687A76]">
-            Browse past website audits, inspect discovered issues, and review scan status.
+            Browse past scans, inspect detected issues, and review scan status.
           </p>
         </div>
         <Link to="/app/new-scan">
@@ -78,17 +78,17 @@ export const ScanHistoryPage: React.FC = () => {
               setSearch(e.target.value);
               setPage(1);
             }}
-            placeholder="Search by scan ID or domain..."
+            placeholder="Search by scan ID or target..."
             className="h-9 w-full rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] pl-9 pr-3 text-xs text-[#172522] focus:border-[#5ED6C1] focus:bg-white focus:outline-none"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <FilterDropdown
-            label="Website"
-            value={websiteFilter}
+            label="Target"
+            value={targetFilter}
             onChange={(v) => {
-              setWebsiteFilter(v);
+              setTargetFilter(v);
               setPage(1);
             }}
             options={[
@@ -162,9 +162,9 @@ export const ScanHistoryPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-[#E5EFEB] bg-[#F6FCFA] text-[11px] font-semibold uppercase tracking-wider text-[#687A76]">
                   <th className="px-5 py-3.5">Scan ID</th>
-                  <th className="px-4 py-3.5">Website</th>
+                  <th className="px-4 py-3.5">Scan target</th>
                   <th className="px-4 py-3.5">Date</th>
-                  <th className="px-4 py-3.5">Pages Tested</th>
+                  <th className="px-4 py-3.5">Pages / Files</th>
                   <th className="px-4 py-3.5">Issues Found</th>
                   <th className="px-4 py-3.5">Status</th>
                   <th className="px-5 py-3.5 text-right">View Report</th>

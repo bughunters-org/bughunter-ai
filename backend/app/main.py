@@ -1,8 +1,9 @@
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from .auth import AuthenticatedUser, get_current_user
 from .config import load_backend_env
@@ -34,6 +35,12 @@ from .db import (
     update_user_settings,
 )
 from .scanner import run_scan_job
+from .source_scanner import (
+    MAX_ARCHIVE_BYTES,
+    parse_github_repository,
+    run_source_scan_job,
+    validate_source_archive,
+)
 from .schemas import (
     AIInvestigationCreate,
     AIInvestigationResponse,
@@ -51,6 +58,7 @@ from .schemas import (
     ScanCreate,
     ScanPageResponse,
     ScanResponse,
+    TestingModulesConfig,
     UserSettingsResponse,
     UserSettingsUpdate,
 )
@@ -85,6 +93,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def limit_upload_request_size(request: Request, call_next):
+    if request.url.path == "/api/scans/upload":
+        content_length = request.headers.get("content-length")
+        if content_length:
+            if not content_length.isdigit():
+                return JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+            if int(content_length) > MAX_ARCHIVE_BYTES + 1024 * 1024:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "The ZIP upload request exceeds the size limit."},
+                )
+    return await call_next(request)
 
 
 @app.get("/")
@@ -164,21 +190,138 @@ async def post_scan(
     payload: ScanCreate,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> ScanResponse:
+    if payload.target_type == "upload":
+        raise HTTPException(
+            status_code=400,
+            detail="Upload scans must use the /api/scans/upload endpoint.",
+        )
+
+    if payload.target_type == "github":
+        try:
+            owner, repository = parse_github_repository(
+                payload.repo_full_name or str(payload.website_url)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        repo_full_name = f"{owner}/{repository}"
+        payload = ScanCreate(
+            website_url=f"https://github.com/{repo_full_name}",
+            target_type="github",
+            source_name=repo_full_name,
+            testing_modules=payload.testing_modules,
+            scan_config=payload.scan_config,
+            authorized=payload.authorized,
+            page_limit=payload.page_limit,
+            crawl_depth=payload.crawl_depth,
+            viewports=payload.viewports,
+            repo_full_name=repo_full_name,
+            branch=payload.branch,
+        )
+
+    scan = await run_db(create_scan, current_user.id, payload)
+
+    if payload.target_type == "github":
+        task = asyncio.create_task(
+            run_source_scan_job(
+                scan_id=scan.id,
+                source_type="github",
+                archive_bytes=None,
+                source_name=payload.source_name or payload.repo_full_name or "GitHub repository",
+                repository=payload.repo_full_name,
+                branch=payload.branch,
+                viewports=payload.viewports,
+                testing_modules=scan.testing_modules,
+            )
+        )
+    else:
+        task = asyncio.create_task(
+            run_scan_job(
+                scan_id=scan.id,
+                start_url=scan.website_url,
+                page_limit=payload.page_limit,
+                crawl_depth=payload.crawl_depth,
+                viewports=payload.viewports,
+                testing_modules=scan.testing_modules,
+            )
+        )
+    _ACTIVE_TASKS.add(task)
+    task.add_done_callback(_ACTIVE_TASKS.discard)
+
+    return scan
+
+
+@app.post("/api/scans/upload", response_model=ScanResponse, status_code=201)
+async def post_uploaded_scan(
+    file: UploadFile = File(...),
+    authorized: bool = Form(...),
+    page_limit: int = Form(default=25, ge=1, le=100),
+    crawl_depth: int = Form(default=3, ge=1, le=5),
+    viewports: str = Form(default="desktop,tablet,mobile"),
+    functional: bool = Form(default=True),
+    visual: bool = Form(default=True),
+    security: bool = Form(default=True),
+    accessibility: bool = Form(default=True),
+    ai_investigation: bool = Form(default=True),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> ScanResponse:
+    filename = (file.filename or "source.zip").replace("\\", "/").rsplit("/", 1)[-1]
+    if len(filename) > 255:
+        await file.close()
+        raise HTTPException(status_code=400, detail="The ZIP filename is too long.")
+    if not filename.lower().endswith(".zip"):
+        await file.close()
+        raise HTTPException(status_code=400, detail="Upload a ZIP archive.")
+
+    try:
+        archive_bytes = await file.read(MAX_ARCHIVE_BYTES + 1)
+    finally:
+        await file.close()
+    if len(archive_bytes) > MAX_ARCHIVE_BYTES:
+        raise HTTPException(status_code=413, detail="The ZIP archive exceeds the 50 MB upload limit.")
+    try:
+        await asyncio.to_thread(validate_source_archive, archive_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    selected_viewports = list(dict.fromkeys(
+        item.strip() for item in viewports.split(",") if item.strip()
+    ))
+    allowed_viewports = {"desktop", "tablet", "mobile"}
+    if not selected_viewports or not set(selected_viewports).issubset(allowed_viewports):
+        raise HTTPException(status_code=422, detail="Select valid viewports for the scan.")
+
+    payload = ScanCreate(
+        website_url="https://uploaded-source.local/",
+        target_type="upload",
+        source_name=filename,
+        authorized=authorized,
+        page_limit=page_limit,
+        crawl_depth=crawl_depth,
+        viewports=selected_viewports,
+        testing_modules=TestingModulesConfig(
+            functional=functional,
+            visual=visual,
+            security=security,
+            accessibility=accessibility,
+            ai_investigation=ai_investigation,
+        ),
+    )
     scan = await run_db(create_scan, current_user.id, payload)
 
     task = asyncio.create_task(
-        run_scan_job(
+        run_source_scan_job(
             scan_id=scan.id,
-            start_url=scan.website_url,
-            page_limit=payload.page_limit,
-            crawl_depth=payload.crawl_depth,
+            source_type="upload",
+            archive_bytes=archive_bytes,
+            source_name=filename,
+            repository=None,
+            branch=None,
             viewports=payload.viewports,
             testing_modules=scan.testing_modules,
         )
     )
     _ACTIVE_TASKS.add(task)
     task.add_done_callback(_ACTIVE_TASKS.discard)
-
     return scan
 
 

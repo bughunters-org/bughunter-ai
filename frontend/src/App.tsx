@@ -58,6 +58,7 @@ export const App: React.FC = () => {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route path="/auth/callback" element={<AuthCallbackPage />} />
+              <Route path="/auth/confirm" element={<AuthCallbackPage />} />
 
               {/* Protected Application Workspace */}
               <Route element={<ProtectedRoute />}>

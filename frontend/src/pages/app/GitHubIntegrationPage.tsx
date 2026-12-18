@@ -179,7 +179,7 @@ export const GitHubIntegrationPage: React.FC = () => {
 
               <div className="flex items-center justify-between border-t border-[#E5EFEB] pt-3">
                 <span className="text-[11px] text-[#687A76]">
-                  {repo.branches.length} branches indexed (sample)
+                  {repo.branches.length} branches indexed
                 </span>
                 <SecondaryButton
                   type="button"

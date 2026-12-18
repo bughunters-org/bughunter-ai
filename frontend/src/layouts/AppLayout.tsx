@@ -302,10 +302,6 @@ export const AppLayout: React.FC = () => {
               />
             </form>
 
-            <span className="hidden sm:inline-flex items-center rounded-full border border-[#CBEFE6] bg-[#F6FCFA] px-2.5 py-1 text-[11px] font-medium text-[#167F70]">
-              Sample Data Mode
-            </span>
-
             <Link to="/app/new-scan">
               <PrimaryButton size="sm" pill={false}>
                 <PlusCircle className="h-3.5 w-3.5" />

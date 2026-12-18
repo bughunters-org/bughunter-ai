@@ -45,12 +45,20 @@ export const LiveScanPage: React.FC = () => {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#172522]">
-            {activeScan.status === 'completed'
-              ? 'Website scan completed.'
-              : 'Website audit in progress.'}
+            {activeScan.targetType === 'upload'
+              ? activeScan.status === 'completed'
+                ? 'Source scan completed.'
+                : 'Source analysis in progress.'
+              : activeScan.targetType === 'github'
+                ? activeScan.status === 'completed'
+                  ? 'Repository scan completed.'
+                  : 'Repository analysis in progress.'
+                : activeScan.status === 'completed'
+                  ? 'Website scan completed.'
+                  : 'Website audit in progress.'}
           </h1>
           <p className="mt-1 text-sm text-[#687A76]">
-            Monitor module execution, page discovery, and captured viewport previews.
+            Monitor analysis progress and review any findings detected by the backend.
           </p>
         </div>
 
@@ -72,8 +80,8 @@ export const LiveScanPage: React.FC = () => {
       <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
         <span>
-          Scan status and module progress are refreshed from the backend. The scan is running
-          against <span className="font-mono">{activeScan.websiteUrl}</span>.
+          Scan status and module progress are refreshed from the backend. The scan target is
+          <span className="font-mono"> {activeScan.websiteUrl}</span>.
         </span>
       </div>
 
@@ -132,7 +140,9 @@ export const LiveScanPage: React.FC = () => {
         <div className="lg:col-span-5 space-y-6">
           {/* Page Discovery */}
           <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5">
-            <h3 className="font-display text-base font-semibold text-[#172522]">Page Discovery</h3>
+            <h3 className="font-display text-base font-semibold text-[#172522]">
+              {activeScan.targetType === 'website' ? 'Page Discovery' : 'File Analysis'}
+            </h3>
             <div className="mt-4 grid grid-cols-3 gap-3">
               <div className="rounded-xl border border-[#E5EFEB] bg-[#F6FCFA] p-3 text-center">
                 <p className="text-xl font-bold text-[#172522]">{activeScan.pagesDiscovered}</p>

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { EmailOtpType } from '@supabase/supabase-js';
 import {
   authService,
   getAuthConfigNotice,
@@ -10,13 +11,27 @@ import { FormError, VerificationNotice } from '@/components/auth/AuthInputs';
 import { AuthLoadingScreen } from '@/components/auth/AuthLoadingScreen';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 
+const VALID_OTP_TYPES = new Set<EmailOtpType>([
+  'signup',
+  'invite',
+  'magiclink',
+  'recovery',
+  'email_change',
+  'email',
+]);
+
 export const AuthCallbackPage: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(true);
+  const hasProcessedRef = useRef(false);
 
   useEffect(() => {
+    // Prevent React StrictMode from double-exchanging single-use PKCE/OTP tokens.
+    if (hasProcessedRef.current) return;
+    hasProcessedRef.current = true;
+
     let active = true;
 
     const handleCallback = async () => {
@@ -45,32 +60,61 @@ export const AuthCallbackPage: React.FC = () => {
         return;
       }
 
+      // Check if detectSessionInUrl already established a session before exchanging manually.
+      let sessionRes = await authService.getInitialSession();
+      if (!active) return;
+
+      const tokenHash = queryParams.get('token_hash');
+      const rawType = queryParams.get('type') || hashParams.get('type');
       const code = queryParams.get('code');
-      if (code) {
-        const exchangeRes = await authService.exchangeCodeForSession(code);
-        if (exchangeRes.error) {
-          if (active) {
-            setError(exchangeRes.error);
+
+      if (!sessionRes.data?.session) {
+        if (tokenHash && rawType && VALID_OTP_TYPES.has(rawType as EmailOtpType)) {
+          const verifyRes = await authService.verifyOtpTokenHash({
+            tokenHash,
+            type: rawType as EmailOtpType,
+          });
+          if (!active) return;
+          if (verifyRes.error) {
+            setError(verifyRes.error);
             setProcessing(false);
+            return;
           }
-          return;
+          sessionRes = await authService.getInitialSession();
+        } else if (code) {
+          const exchangeRes = await authService.exchangeCodeForSession(code);
+          if (!active) return;
+          if (exchangeRes.error) {
+            // If detectSessionInUrl finished concurrently, a session may still exist.
+            sessionRes = await authService.getInitialSession();
+            if (!active) return;
+            if (!sessionRes.data?.session) {
+              setError(
+                exchangeRes.error.toLowerCase().includes('code verifier')
+                  ? 'Email link verification could not auto-sign you in from this browser. If your email was confirmed, please sign in with your email and password.'
+                  : exchangeRes.error
+              );
+              setProcessing(false);
+              return;
+            }
+          } else {
+            sessionRes = await authService.getInitialSession();
+          }
         }
       }
 
-      const sessionRes = await authService.getInitialSession();
       if (!active) return;
 
       if (sessionRes.error || !sessionRes.data?.session) {
         setError(
           sessionRes.error ??
-            'Could not establish an authenticated session from this callback. Please try signing in again.'
+            'Could not establish an authenticated session from this callback. Please try signing in.'
         );
         setProcessing(false);
         return;
       }
 
-      const type = queryParams.get('type') || hashParams.get('type');
-      if (type === 'recovery') {
+      if (rawType === 'recovery') {
         navigate('/reset-password', { replace: true });
         return;
       }
@@ -99,7 +143,7 @@ export const AuthCallbackPage: React.FC = () => {
         <VerificationNotice
           variant="config"
           title="Need help?"
-          description="OAuth callbacks require matching Redirect URLs in Supabase and valid provider credentials."
+          description="If you already confirmed your email, return to Sign In. Otherwise ensure your Supabase Redirect URLs include /auth/callback."
         />
         <div className="flex flex-col gap-2.5 sm:flex-row">
           <Link to="/login" className="flex-1">

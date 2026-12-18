@@ -7,9 +7,9 @@ import {
   RepairRecord,
   RepairStatus,
   Scan,
+  ScanSubmission,
   ToastMessage,
   UserProfile,
-  ViewportOption,
 } from '@/types';
 import { backendApi } from '@/services/backendApi';
 import { useAuth } from '@/context/AuthContext';
@@ -26,14 +26,7 @@ interface AppContextValue {
   githubAccountHandle: string;
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
-  createScan: (scan: {
-    websiteUrl: string;
-    pageLimit: number;
-    crawlDepth: number;
-    viewports: ViewportOption[];
-    repoFullName?: string;
-    branch?: string;
-  }) => Promise<Scan | null>;
+  createScan: (scan: ScanSubmission) => Promise<Scan | null>;
   updateFindingStatus: (findingId: string, status: FindingStatus) => void;
   regenerateInvestigation: (findingId: string) => void;
   updateRepairStatus: (
@@ -143,14 +136,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [profile]);
 
   const createScan = useCallback(
-    async (scan: {
-      websiteUrl: string;
-      pageLimit: number;
-      crawlDepth: number;
-      viewports: ViewportOption[];
-      repoFullName?: string;
-      branch?: string;
-    }): Promise<Scan | null> => {
+    async (scan: ScanSubmission): Promise<Scan | null> => {
       try {
         const createdScan = await backendApi.createScan(scan);
         setScans((prev) => [createdScan, ...prev.filter((item) => item.id !== createdScan.id)]);

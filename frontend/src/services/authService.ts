@@ -1,4 +1,4 @@
-import { Session, User } from '@supabase/supabase-js';
+import { EmailOtpType, Session, User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 
 export type OAuthProvider = 'google' | 'github';
@@ -326,6 +326,23 @@ export const authService = {
     if (!supabase) return { error: NOT_CONFIGURED_ERROR };
     try {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+      if (error) return { error: mapAuthError(error) };
+      return { data: { session: data.session } };
+    } catch (err) {
+      return { error: mapAuthError(err) };
+    }
+  },
+
+  async verifyOtpTokenHash(params: {
+    tokenHash: string;
+    type: EmailOtpType;
+  }): Promise<AuthActionResult<{ session: Session | null }>> {
+    if (!supabase) return { error: NOT_CONFIGURED_ERROR };
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        token_hash: params.tokenHash,
+        type: params.type,
+      });
       if (error) return { error: mapAuthError(error) };
       return { data: { session: data.session } };
     } catch (err) {

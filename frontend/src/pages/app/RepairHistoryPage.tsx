@@ -147,7 +147,7 @@ export const RepairDetailsPage: React.FC = () => {
             <a href={repair.prUrl} target="_blank" rel="noreferrer">
               <SecondaryButton size="sm" pill={false}>
                 <GitPullRequest className="h-3.5 w-3.5 text-[#167F70]" />
-                PR Link (Sample)
+                PR Link
               </SecondaryButton>
             </a>
           )}

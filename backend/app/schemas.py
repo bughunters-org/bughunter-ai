@@ -62,6 +62,8 @@ class TestingModulesConfig(BaseModel):
 
 class ScanCreate(BaseModel):
     website_url: HttpUrl
+    target_type: Literal["website", "github", "upload"] = "website"
+    source_name: str | None = Field(default=None, max_length=255)
     testing_modules: TestingModulesConfig = Field(default_factory=TestingModulesConfig)
     scan_config: dict[str, Any] = Field(default_factory=dict)
     authorized: bool = True
@@ -70,8 +72,8 @@ class ScanCreate(BaseModel):
     viewports: list[ViewportOption] = Field(
         default_factory=lambda: ["desktop", "tablet", "mobile"]
     )
-    repo_full_name: str | None = None
-    branch: str | None = None
+    repo_full_name: str | None = Field(default=None, max_length=255)
+    branch: str | None = Field(default=None, max_length=255)
 
 
 class ScanResponse(BaseModel):

@@ -353,6 +353,8 @@ def create_scan(user_id: str, payload: ScanCreate) -> ScanResponse:
     now = _now_iso()
     merged_config = {
         **payload.scan_config,
+        "target_type": payload.target_type,
+        "source_name": payload.source_name,
         "page_limit": payload.page_limit,
         "crawl_depth": payload.crawl_depth,
         "viewports": payload.viewports,
@@ -911,7 +913,11 @@ def get_overview_stats(user_id: str) -> OverviewStats:
     findings = list_findings(user_id)
     repairs = list_repairs(user_id)
 
-    domains = {urlparse(s.website_url).netloc for s in scans if s.website_url}
+    domains = {
+        urlparse(scan.website_url).netloc
+        for scan in scans
+        if scan.website_url and scan.scan_config.get("target_type", "website") == "website"
+    }
     return OverviewStats(
         total_scans=len(scans),
         active_scans=sum(1 for s in scans if s.status in ("queued", "running")),

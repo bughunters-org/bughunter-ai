@@ -7,6 +7,7 @@ import {
   RepairStatus,
   Scan,
   ScanModuleProgress,
+  ScanSubmission,
   TestingCategory,
   ViewportOption,
 } from '@/types';
@@ -24,6 +25,8 @@ interface ApiScan {
   progress: number;
   testing_modules: Record<string, boolean>;
   scan_config: {
+    target_type?: 'website' | 'github' | 'upload';
+    source_name?: string | null;
     page_limit?: number;
     crawl_depth?: number;
     viewports?: ViewportOption[];
@@ -125,10 +128,11 @@ interface ApiRepository {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = await authService.getAccessToken();
+  const isFormData = init?.body instanceof FormData;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
@@ -148,6 +152,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 function mapModules(scan: ApiScan): ScanModuleProgress[] {
+  const unit =
+    scan.scan_config.target_type === 'website' || !scan.scan_config.target_type
+      ? 'pages'
+      : 'files';
   const modDefs: Array<{ key: string; category: TestingCategory; label: string }> = [
     { key: 'functional', category: 'functional', label: 'Functional Testing' },
     { key: 'visual', category: 'ui_visual', label: 'UI & Visual Testing' },
@@ -174,28 +182,40 @@ function mapModules(scan: ApiScan): ScanModuleProgress[] {
       progress: scan.status === 'completed' ? 100 : scan.progress,
       summary:
         scan.status === 'completed'
-          ? `Completed across ${scan.pages_tested} page(s)`
+          ? `Completed across ${scan.pages_tested} ${unit}`
           : scan.status === 'failed'
             ? scan.error_message || 'Scan failed'
             : scan.status === 'cancelled'
               ? 'Scan cancelled'
-              : `Analyzed ${scan.pages_tested} page(s)`,
+              : `Analyzed ${scan.pages_tested} ${unit}`,
     }));
 }
 
 function mapScan(scan: ApiScan): Scan {
   const startedRaw = scan.started_at ?? scan.created_at;
   const startedDate = new Date(startedRaw);
+  const targetType = scan.scan_config.target_type ?? 'website';
+  const sourceName =
+    scan.scan_config.source_name ??
+    scan.scan_config.repo_full_name ??
+    undefined;
   let domain = scan.website_url;
   try {
     domain = new URL(scan.website_url).hostname;
   } catch {
     // keep raw string
   }
+  if (targetType !== 'website' && sourceName) {
+    domain = sourceName;
+  }
 
   return {
     id: scan.id,
-    websiteUrl: scan.website_url,
+    targetType,
+    websiteUrl:
+      targetType === 'upload' && sourceName
+        ? `Uploaded source: ${sourceName}`
+        : scan.website_url,
     websiteDomain: domain,
     date: startedRaw.slice(0, 10),
     startedAt: Number.isNaN(startedDate.getTime())
@@ -335,24 +355,48 @@ export const backendApi = {
     return (await request<ApiScan[]>('/api/scans')).map(mapScan);
   },
 
-  async createScan(input: {
-    websiteUrl: string;
-    pageLimit: number;
-    crawlDepth: number;
-    viewports: ViewportOption[];
-    repoFullName?: string;
-    branch?: string;
-    testingModules?: Record<string, boolean>;
-  }): Promise<Scan> {
+  async createScan(input: ScanSubmission): Promise<Scan> {
+    if (input.targetType === 'upload') {
+      const body = new FormData();
+      body.set('file', input.file);
+      body.set('authorized', 'true');
+      body.set('page_limit', String(input.pageLimit));
+      body.set('crawl_depth', String(input.crawlDepth));
+      body.set('viewports', input.viewports.join(','));
+      const modules = input.testingModules ?? {
+        functional: true,
+        visual: true,
+        security: true,
+        accessibility: true,
+        ai_investigation: true,
+      };
+      body.set('functional', String(modules.functional !== false));
+      body.set('visual', String(modules.visual !== false));
+      body.set('security', String(modules.security !== false));
+      body.set('accessibility', String(modules.accessibility !== false));
+      body.set('ai_investigation', String(modules.ai_investigation !== false));
+
+      const scan = await request<ApiScan>('/api/scans/upload', {
+        method: 'POST',
+        body,
+      });
+      return mapScan(scan);
+    }
+
+    const isGitHub = input.targetType === 'github';
     const scan = await request<ApiScan>('/api/scans', {
       method: 'POST',
       body: JSON.stringify({
-        website_url: input.websiteUrl,
+        website_url: isGitHub
+          ? `https://github.com/${input.repoFullName}`
+          : input.websiteUrl,
+        target_type: input.targetType,
+        source_name: isGitHub ? input.repoFullName : undefined,
         page_limit: input.pageLimit,
         crawl_depth: input.crawlDepth,
         viewports: input.viewports,
-        repo_full_name: input.repoFullName,
-        branch: input.branch,
+        repo_full_name: isGitHub ? input.repoFullName : undefined,
+        branch: isGitHub ? input.branch : undefined,
         authorized: true,
         testing_modules: input.testingModules ?? {
           functional: true,

@@ -29,6 +29,19 @@ export type RepairStatus =
 
 export type ViewportOption = 'desktop' | 'tablet' | 'mobile';
 
+export interface ScanOptions {
+  pageLimit: number;
+  crawlDepth: number;
+  viewports: ViewportOption[];
+  testingModules?: Record<string, boolean>;
+}
+
+export type ScanSubmission = ScanOptions & (
+  | { targetType: 'website'; websiteUrl: string }
+  | { targetType: 'github'; repoFullName: string; branch?: string }
+  | { targetType: 'upload'; file: File }
+);
+
 export interface ScanModuleProgress {
   category: TestingCategory;
   label: string;
@@ -39,6 +52,7 @@ export interface ScanModuleProgress {
 
 export interface Scan {
   id: string;
+  targetType: 'website' | 'github' | 'upload';
   websiteUrl: string;
   websiteDomain: string;
   date: string;

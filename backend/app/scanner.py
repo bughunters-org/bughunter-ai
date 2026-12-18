@@ -1,7 +1,9 @@
+import asyncio
 import time
 from collections import deque
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+from pathlib import PurePosixPath
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -29,15 +31,56 @@ class PageAnalyzer(HTMLParser):
         self.has_viewport_meta = False
         self.images_missing_alt = 0
         self.insecure_forms: list[str] = []
+        self.anchors_missing_href = 0
+        self.source_assets: set[str] = set()
         self.internal_links: set[str] = set()
+        self.form_controls: list[tuple[str | None, bool]] = []
+        self.labelled_control_ids: set[str] = set()
+        self.in_label = False
+
+    @property
+    def controls_missing_labels(self) -> int:
+        return sum(
+            not has_accessible_name and (not control_id or control_id not in self.labelled_control_ids)
+            for control_id, has_accessible_name in self.form_controls
+        )
+
+    def _add_source_asset(self, source: str | None) -> None:
+        if not source:
+            return
+        resolved = urljoin(self.base_url, source)
+        parsed = urlparse(resolved)
+        base = urlparse(self.base_url)
+        if parsed.scheme == base.scheme and parsed.netloc == base.netloc:
+            self.source_assets.add(resolved)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k.lower(): v for k, v in attrs}
 
         if tag == "html":
             self.html_lang = attr_map.get("lang")
+        elif tag == "script":
+            self._add_source_asset(attr_map.get("src"))
+        elif tag == "link" and "stylesheet" in (
+            (attr_map.get("rel") or "").lower().split()
+        ):
+            self._add_source_asset(attr_map.get("href"))
         elif tag == "title":
             self.in_title = True
+        elif tag == "label":
+            label_for = attr_map.get("for")
+            if label_for:
+                self.labelled_control_ids.add(label_for)
+            else:
+                self.in_label = True
+        elif tag in {"input", "select", "textarea"}:
+            input_type = (attr_map.get("type") or "").lower()
+            if tag != "input" or input_type not in {"hidden", "submit", "reset", "button", "image"}:
+                has_name = any(
+                    attr_map.get(attribute)
+                    for attribute in ("aria-label", "aria-labelledby", "title")
+                )
+                self.form_controls.append((attr_map.get("id"), bool(has_name or self.in_label)))
         elif tag == "meta":
             if (attr_map.get("name") or "").lower() == "viewport":
                 self.has_viewport_meta = True
@@ -50,7 +93,10 @@ class PageAnalyzer(HTMLParser):
                 self.insecure_forms.append(action)
         elif tag == "a":
             href = attr_map.get("href")
-            if not href or href.startswith(("#", "mailto:", "tel:", "javascript:")):
+            if not href:
+                self.anchors_missing_href += 1
+                return
+            if href.startswith(("#", "mailto:", "tel:", "javascript:")):
                 return
             resolved = urljoin(self.base_url, href)
             parsed = urlparse(resolved)
@@ -63,12 +109,110 @@ class PageAnalyzer(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "title":
             self.in_title = False
+        elif tag == "label":
+            self.in_label = False
 
     def handle_data(self, data: str) -> None:
         if self.in_title:
             self.title_text += data
             if self.title_text.strip():
                 self.has_title = True
+
+
+async def _analyze_linked_assets(
+    client: httpx.AsyncClient,
+    analyzer: PageAnalyzer,
+    *,
+    testing_modules: dict[str, bool],
+    viewports: list[str],
+) -> list[dict[str, object]]:
+    from .source_scanner import _analyze_source
+
+    supported_extensions = {".cjs", ".css", ".js", ".mjs", ".scss"}
+
+    async def analyze_asset(asset_url: str) -> list[dict[str, object]]:
+        path = urlparse(asset_url).path
+        if PurePosixPath(path).suffix.lower() not in supported_extensions:
+            return []
+
+        try:
+            async with client.stream(
+                "GET",
+                asset_url,
+                follow_redirects=False,
+                timeout=5.0,
+            ) as response:
+                if not response.is_success:
+                    if testing_modules.get("functional", True):
+                        return [
+                            {
+                                "category": "functional",
+                                "severity": "medium",
+                                "title": f"Linked source file returned HTTP {response.status_code}",
+                                "description": (
+                                    f"A same-origin source asset referenced by the page returned "
+                                    f"HTTP {response.status_code}: {asset_url}"
+                                ),
+                                "element_selector": None,
+                                "confidence": 95.0,
+                                "probable_cause": "A script or stylesheet URL is broken or unavailable.",
+                                "impact": "The page may render or behave incorrectly without this asset.",
+                                "recommended_solution": "Verify the asset path and ensure the file is deployed.",
+                                "affected_url": asset_url,
+                            }
+                        ]
+                    return []
+
+                content_length = response.headers.get("content-length", "")
+                if content_length.isdigit() and int(content_length) > 1024 * 1024:
+                    return []
+
+                content_chunks: list[bytes] = []
+                content_size = 0
+                async for chunk in response.aiter_bytes():
+                    content_size += len(chunk)
+                    if content_size > 1024 * 1024:
+                        return []
+                    content_chunks.append(chunk)
+                if not content_chunks:
+                    return []
+                content = b"".join(content_chunks).decode("utf-8-sig", errors="replace")
+        except httpx.HTTPError as exc:
+            if testing_modules.get("functional", True):
+                return [
+                    {
+                        "category": "functional",
+                        "severity": "medium",
+                        "title": "Linked source file could not be fetched",
+                        "description": (
+                            f"A same-origin source asset could not be fetched "
+                            f"({type(exc).__name__}): {asset_url}"
+                        ),
+                        "element_selector": None,
+                        "confidence": 90.0,
+                        "probable_cause": "The asset endpoint is unreachable or timed out.",
+                        "impact": "The page may render or behave incorrectly without this asset.",
+                        "recommended_solution": "Verify the asset path and ensure the file is deployed.",
+                        "affected_url": asset_url,
+                    }
+                ]
+            return []
+
+        _, asset_findings = _analyze_source(
+            source_path=PurePosixPath(path).name or path,
+            content=content,
+            page_url=asset_url,
+            testing_modules=testing_modules,
+            viewports=viewports,
+        )
+        for finding in asset_findings:
+            finding["affected_url"] = asset_url
+        return asset_findings
+
+    asset_results = await asyncio.gather(
+        *(analyze_asset(asset_url) for asset_url in sorted(analyzer.source_assets)[:10])
+    )
+    return [finding for asset_findings in asset_results for finding in asset_findings]
 
 
 async def run_scan_job(
@@ -243,6 +387,26 @@ async def run_scan_job(
                     analyzer = PageAnalyzer(str(response.url))
                     analyzer.feed(response.text)
                     page_title = analyzer.title_text.strip() or None
+                    if run_security:
+                        from .source_scanner import _analyze_source
+
+                        _, inline_source_findings = _analyze_source(
+                            source_path=PurePosixPath(urlparse(str(response.url)).path).name
+                            or "index.html",
+                            content=response.text,
+                            page_url=str(response.url),
+                            testing_modules={"security": True},
+                            viewports=viewports,
+                        )
+                        pending_findings.extend(inline_source_findings)
+                    pending_findings.extend(
+                        await _analyze_linked_assets(
+                            client,
+                            analyzer,
+                            testing_modules=testing_modules,
+                            viewports=viewports,
+                        )
+                    )
 
                     if run_a11y:
                         if not analyzer.has_title:
@@ -287,6 +451,41 @@ async def run_scan_job(
                                     "recommended_solution": 'Add descriptive alt="..." text (or alt="" for decorative images).',
                                 }
                             )
+                        if analyzer.controls_missing_labels > 0:
+                            pending_findings.append(
+                                {
+                                    "category": "accessibility",
+                                    "severity": "high",
+                                    "title": f"{analyzer.controls_missing_labels} form control(s) missing labels",
+                                    "description": (
+                                        f"Found form controls without an associated label or "
+                                        f"accessible name on {url}."
+                                    ),
+                                    "element_selector": "input, select, textarea",
+                                    "confidence": 90.0,
+                                    "probable_cause": "Form controls are not associated with visible or accessible labels.",
+                                    "impact": "Assistive technology users may not know what information a control expects.",
+                                    "recommended_solution": "Associate each control with a <label>, aria-label, or aria-labelledby attribute.",
+                                }
+                            )
+
+                    if run_functional and analyzer.anchors_missing_href:
+                        pending_findings.append(
+                            {
+                                "category": "functional",
+                                "severity": "medium",
+                                "title": "Anchor element missing href",
+                                "description": (
+                                    f"Found {analyzer.anchors_missing_href} anchor element(s) "
+                                    f"without an href on {url}."
+                                ),
+                                "element_selector": "a:not([href])",
+                                "confidence": 95.0,
+                                "probable_cause": "An anchor is being used without a navigation destination.",
+                                "impact": "The element may not behave as an actionable link.",
+                                "recommended_solution": "Add a valid href or use a button for non-navigation actions.",
+                            }
+                        )
 
                     if run_visual and "mobile" in viewports and not analyzer.has_viewport_meta:
                         pending_findings.append(
@@ -323,6 +522,7 @@ async def run_scan_job(
                 )
 
                 for item in pending_findings:
+                    affected_url = str(item.get("affected_url", url))
                     await run_db(
                         scanner_insert_finding_and_investigation,
                         scan_id=scan_id,
@@ -331,14 +531,14 @@ async def run_scan_job(
                         severity=str(item["severity"]),
                         title=str(item["title"]),
                         description=str(item["description"]),
-                        affected_url=url,
+                        affected_url=affected_url,
                         element_selector=item["element_selector"],  # type: ignore[arg-type]
                         confidence=float(item["confidence"]),  # type: ignore[arg-type]
                         probable_cause=str(item["probable_cause"]),
                         impact=str(item["impact"]),
                         recommended_solution=str(item["recommended_solution"]),
                         repair_prompt=(
-                            f"Fix {item['title']} on {url}.\n"
+                            f"Fix {item['title']} on {affected_url}.\n"
                             f"Probable cause: {item['probable_cause']}\n"
                             f"Recommended solution: {item['recommended_solution']}"
                         ),

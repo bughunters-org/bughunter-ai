@@ -8,7 +8,6 @@ import {
   PlusCircle,
   ArrowUpRight,
 } from 'lucide-react';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
 import { useApp } from '@/context/AppContext';
 import { DashboardCard } from '@/components/ui/DashboardCard';
 import { PrimaryButton } from '@/components/ui/Buttons';
@@ -16,33 +15,14 @@ import { StatusBadge } from '@/components/ui/Badges';
 import { ActivityTimeline } from '@/components/app/ActivityTimeline';
 import { EmptyState } from '@/components/ui/EmptyState';
 
-const CATEGORY_COLORS = ['#167F70', '#5ED6C1', '#E5A545', '#687A76'];
-
 export const OverviewPage: React.FC = () => {
   const { scans, findings, repairs, activities } = useApp();
   const navigate = useNavigate();
 
-  const uniqueDomains = new Set(scans.map((s) => s.websiteDomain)).size;
+  const uniqueDomains = new Set(
+    scans.filter((scan) => scan.targetType === 'website').map((scan) => scan.websiteDomain)
+  ).size;
   const verifiedRepairsCount = repairs.filter((r) => r.status === 'verified').length;
-
-  const chartData = [
-    {
-      name: 'Functional',
-      value: findings.filter((f) => f.category === 'functional').length,
-    },
-    {
-      name: 'UI & Visual',
-      value: findings.filter((f) => f.category === 'ui_visual').length,
-    },
-    {
-      name: 'Security',
-      value: findings.filter((f) => f.category === 'security').length,
-    },
-    {
-      name: 'Accessibility',
-      value: findings.filter((f) => f.category === 'accessibility').length,
-    },
-  ].filter((d) => d.value > 0);
 
   return (
     <div className="space-y-7">
@@ -95,14 +75,12 @@ export const OverviewPage: React.FC = () => {
         />
       </div>
 
-      {/* Main Content Grid */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Recent Scans Table */}
-        <div className="xl:col-span-8 rounded-[20px] border border-[#E5EFEB] bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(23,37,34,0.03)]">
+      {/* Recent Scans Table */}
+      <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(23,37,34,0.03)]">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E5EFEB]">
             <div>
               <h2 className="font-display text-base font-semibold text-[#172522]">Recent Scans</h2>
-              <p className="text-xs text-[#687A76]">Latest website scans from the backend</p>
+              <p className="text-xs text-[#687A76]">Latest scan activity from the backend</p>
             </div>
             <Link
               to="/app/scans"
@@ -131,7 +109,7 @@ export const OverviewPage: React.FC = () => {
                   <tr className="border-b border-[#E5EFEB] text-[11px] font-semibold uppercase tracking-wider text-[#687A76]">
                     <th className="py-3 pr-4">Website</th>
                     <th className="py-3 px-3">Scan Date</th>
-                    <th className="py-3 px-3">Pages Tested</th>
+                    <th className="py-3 px-3">Pages / Files</th>
                     <th className="py-3 px-3">Issues Found</th>
                     <th className="py-3 px-3">Status</th>
                     <th className="py-3 pl-3 text-right">Action</th>
@@ -178,76 +156,6 @@ export const OverviewPage: React.FC = () => {
               </table>
             </div>
           )}
-        </div>
-
-        {/* Issues by Category Donut Chart */}
-        <div className="xl:col-span-4 rounded-[20px] border border-[#E5EFEB] bg-white p-5 sm:p-6 shadow-[0_1px_2px_rgba(23,37,34,0.03)]">
-          <h2 className="font-display text-base font-semibold text-[#172522]">
-            Issues by Category
-          </h2>
-          <p className="text-xs text-[#687A76]">Distribution across backend findings</p>
-
-          {chartData.length === 0 ? (
-            <EmptyState
-              className="mt-5 py-8"
-              icon={AlertTriangle}
-              title="No category data"
-              description="Run a scan to populate finding distribution."
-            />
-          ) : (
-            <div className="mt-4">
-              <div className="h-[210px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={chartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={56}
-                      outerRadius={82}
-                      paddingAngle={3}
-                    >
-                      {chartData.map((_, idx) => (
-                        <Cell
-                          key={`cell-${idx}`}
-                          fill={CATEGORY_COLORS[idx % CATEGORY_COLORS.length]}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        borderRadius: '12px',
-                        border: '1px solid #E5EFEB',
-                        fontSize: '12px',
-                      }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2.5">
-                {chartData.map((entry, idx) => (
-                  <div
-                    key={entry.name}
-                    className="flex items-center justify-between rounded-xl border border-[#E5EFEB] bg-[#F6FCFA]/60 px-3 py-2 text-xs"
-                  >
-                    <span className="flex items-center gap-2 text-[#172522]">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{
-                          backgroundColor: CATEGORY_COLORS[idx % CATEGORY_COLORS.length],
-                        }}
-                      />
-                      {entry.name}
-                    </span>
-                    <span className="font-semibold text-[#172522]">{entry.value}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
       </div>
 
       {/* Recent Activity */}

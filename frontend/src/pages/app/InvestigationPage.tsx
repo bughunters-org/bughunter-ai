@@ -212,7 +212,7 @@ export const InvestigationPage: React.FC = () => {
               </span>
               <span className="text-xs font-medium text-[#167F70]">
                 {finding.confirmedEvidence.sourceFile
-                  ? 'With sample source context'
+                  ? 'With source context'
                   : 'DOM & network evidence only'}
               </span>
             </div>
