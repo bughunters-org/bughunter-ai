@@ -4,6 +4,7 @@ from collections import deque
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
+from typing import Awaitable, Callable, TypeVar
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -17,6 +18,32 @@ from .db import (
     scanner_upsert_source_file,
 )
 from .source_context import MAX_SOURCE_CONTEXT_FILE_BYTES
+
+T = TypeVar("T")
+_NETWORK_ATTEMPTS = 3
+
+
+def _is_winsock_would_block(error: BaseException) -> bool:
+    current: BaseException | None = error
+    while current is not None:
+        if getattr(current, "winerror", None) == 10035:
+            return True
+        if isinstance(current, OSError) and current.args and current.args[0] == 10035:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+async def _with_network_retries(operation: Callable[[], Awaitable[T]]) -> T:
+    for attempt in range(_NETWORK_ATTEMPTS):
+        try:
+            return await operation()
+        except (httpx.TransportError, OSError) as exc:
+            retryable = isinstance(exc, httpx.TimeoutException) or _is_winsock_would_block(exc)
+            if not retryable or attempt == _NETWORK_ATTEMPTS - 1:
+                raise
+            await asyncio.sleep(0.2 * (2**attempt))
+    raise RuntimeError("Network retry loop exited unexpectedly.")
 
 
 class PageAnalyzer(HTMLParser):
@@ -150,7 +177,7 @@ async def _analyze_linked_assets(
         if PurePosixPath(path).suffix.lower() not in supported_extensions:
             return []
 
-        try:
+        async def fetch_asset() -> tuple[int, bytes | None]:
             async with client.stream(
                 "GET",
                 asset_url,
@@ -158,41 +185,24 @@ async def _analyze_linked_assets(
                 timeout=5.0,
             ) as response:
                 if not response.is_success:
-                    if testing_modules.get("functional", True):
-                        return [
-                            {
-                                "category": "functional",
-                                "severity": "medium",
-                                "title": f"Linked source file returned HTTP {response.status_code}",
-                                "description": (
-                                    f"A same-origin source asset referenced by the page returned "
-                                    f"HTTP {response.status_code}: {asset_url}"
-                                ),
-                                "element_selector": None,
-                                "confidence": 95.0,
-                                "probable_cause": "A script or stylesheet URL is broken or unavailable.",
-                                "impact": "The page may render or behave incorrectly without this asset.",
-                                "recommended_solution": "Verify the asset path and ensure the file is deployed.",
-                                "affected_url": asset_url,
-                            }
-                        ]
-                    return []
+                    return response.status_code, None
 
                 content_length = response.headers.get("content-length", "")
                 if content_length.isdigit() and int(content_length) > 1024 * 1024:
-                    return []
+                    return response.status_code, None
 
                 content_chunks: list[bytes] = []
                 content_size = 0
                 async for chunk in response.aiter_bytes():
                     content_size += len(chunk)
                     if content_size > 1024 * 1024:
-                        return []
+                        return response.status_code, None
                     content_chunks.append(chunk)
-                if not content_chunks:
-                    return []
-                content = b"".join(content_chunks).decode("utf-8-sig", errors="replace")
-        except httpx.HTTPError as exc:
+                return response.status_code, b"".join(content_chunks)
+
+        try:
+            status_code, body = await _with_network_retries(fetch_asset)
+        except (httpx.HTTPError, OSError) as exc:
             if testing_modules.get("functional", True):
                 return [
                     {
@@ -212,6 +222,30 @@ async def _analyze_linked_assets(
                     }
                 ]
             return []
+
+        if not 200 <= status_code < 300:
+            if testing_modules.get("functional", True):
+                return [
+                    {
+                        "category": "functional",
+                        "severity": "medium",
+                        "title": f"Linked source file returned HTTP {status_code}",
+                        "description": (
+                            f"A same-origin source asset referenced by the page returned "
+                            f"HTTP {status_code}: {asset_url}"
+                        ),
+                        "element_selector": None,
+                        "confidence": 95.0,
+                        "probable_cause": "A script or stylesheet URL is broken or unavailable.",
+                        "impact": "The page may render or behave incorrectly without this asset.",
+                        "recommended_solution": "Verify the asset path and ensure the file is deployed.",
+                        "affected_url": asset_url,
+                    }
+                ]
+            return []
+        if not body:
+            return []
+        content = body.decode("utf-8-sig", errors="replace")
 
         _, asset_findings = _analyze_source(
             source_path=PurePosixPath(path).name or path,
@@ -284,9 +318,9 @@ async def run_scan_job(
                 started_clock = time.perf_counter()
                 now_iso = datetime.now(timezone.utc).isoformat()
                 try:
-                    response = await client.get(url)
+                    response = await _with_network_retries(lambda: client.get(url))
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
-                except httpx.HTTPError as exc:
+                except (httpx.HTTPError, OSError) as exc:
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
                     pages_tested += 1
                     page_issues = 1 if run_functional else 0
