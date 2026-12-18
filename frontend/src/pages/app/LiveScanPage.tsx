@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Globe, Clock, ArrowRight, Info, CheckCircle2 } from 'lucide-react';
+import { Globe, Clock, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { StatusBadge } from '@/components/ui/Badges';
 import { ScanProgressCard } from '@/components/app/ScanProgressCard';
