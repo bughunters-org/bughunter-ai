@@ -24,7 +24,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { signIn, signInWithOAuth, isConfigured, sessionExpired, clearSessionExpired } = useAuth();
+  const { signIn, signInWithOAuth, isConfigured, clearSessionExpired } = useAuth();
   const { addToast } = useApp();
 
   const params = new URLSearchParams(location.search);
