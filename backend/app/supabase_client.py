@@ -1,13 +1,3 @@
-"""
-Server-side Supabase client initialization module.
-
-Security guidelines:
-- Keep `SUPABASE_SECRET_KEY` strictly on the backend; never log, print, or return it in API responses.
-- Do not initialize a client when `SUPABASE_URL` or `SUPABASE_SECRET_KEY` is missing/empty.
-- A privileged server-side Supabase client bypasses Postgres Row Level Security (RLS) and must NOT
-  be used as a substitute for per-user authentication (JWT verification) and ownership checks.
-"""
-
 from supabase import Client, create_client
 
 from .config import get_supabase_settings
