@@ -238,6 +238,7 @@ class RepairResponse(BaseModel):
     verified_at: str | None = None
     finding_title: str | None = None
     repository_name: str | None = None
+    source_context_available: bool = False
     history: list[RepairHistoryResponse] = Field(default_factory=list)
 
 

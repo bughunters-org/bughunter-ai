@@ -96,6 +96,7 @@ interface ApiRepair {
   repair_branch: string | null;
   patch_diff: string | null;
   files_changed: string[];
+  source_context_available: boolean;
   explanation: string | null;
   status:
   | 'suggested'
@@ -356,8 +357,10 @@ function mapRepair(repair: ApiRepair): RepairRecord {
     date: repair.created_at.slice(0, 10),
     status: toFrontendRepairStatus(repair.status),
     verificationResult,
+    sourceContextAvailable: repair.source_context_available,
     prUrl: repair.pull_request_url ?? undefined,
-    filePath: repair.files_changed[0],
+    filePath: repair.source_context_available ? repair.files_changed[0] : undefined,
+    patchDiff: repair.source_context_available ? repair.patch_diff ?? undefined : undefined,
     promptText: repair.explanation ?? undefined,
     timeline: repair.history.map((h) => ({
       timestamp: h.created_at,

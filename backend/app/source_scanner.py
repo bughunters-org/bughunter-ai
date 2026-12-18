@@ -15,8 +15,11 @@ from .db import (
     scanner_insert_finding_and_investigation,
     scanner_update_scan,
     scanner_upsert_scan_page,
+    scanner_upsert_source_file,
 )
 from .scanner import PageAnalyzer
+from .source_redaction import _SECRET_PATTERNS, redact_source_secrets
+from .source_context import MAX_SOURCE_CONTEXT_FILE_BYTES
 
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
 MAX_EXPANDED_BYTES = 150 * 1024 * 1024
@@ -69,22 +72,6 @@ _SOURCE_EXTENSIONS = {
     ".yml",
 }
 _SOURCE_FILENAMES = {"dockerfile", "makefile", "procfile"}
-
-_SECRET_PATTERNS = (
-    ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("GitHub access token", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b")),
-    (
-        "credential-like value",
-        re.compile(
-            r"""(?i)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|password)\b"""
-            r"""\s*[:=]\s*['"]?([A-Za-z0-9_.~+/=-]{16,})"""
-        ),
-    ),
-    (
-        "private key",
-        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    ),
-)
 
 _UNSAFE_SOURCE_PATTERNS = (
     (
@@ -578,6 +565,17 @@ async def run_source_scan_job(
                     issues_count=len(findings),
                     tested_at=now_iso,
                 )
+
+                if findings:
+                    redacted_content = redact_source_secrets(content)
+                    if len(redacted_content.encode("utf-8")) <= MAX_SOURCE_CONTEXT_FILE_BYTES:
+                        await run_db(
+                            scanner_upsert_source_file,
+                            scan_id=scan_id,
+                            source_url=page_url,
+                            source_path=source_path,
+                            source_content=redacted_content,
+                        )
 
                 for finding in findings:
                     title = str(finding["title"])

@@ -155,8 +155,10 @@ export interface RepairRecord {
   date: string;
   status: RepairStatus;
   verificationResult: 'Passed' | 'Failed' | 'Pending' | 'Not Run';
+  sourceContextAvailable: boolean;
   prUrl?: string;
   filePath?: string;
+  patchDiff?: string;
   diffLines?: DiffLine[];
   promptText?: string;
   timeline: {

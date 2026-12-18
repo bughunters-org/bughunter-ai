@@ -6,7 +6,7 @@ import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 
 export const RepairPromptPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { findings, addToast } = useApp();
+  const { findings, repairs, addToast } = useApp();
 
   const initialId = searchParams.get('findingId') ?? findings[0]?.id ?? '';
   const [selectedId, setSelectedId] = useState(initialId);
@@ -15,14 +15,20 @@ export const RepairPromptPage: React.FC = () => {
   const [copiedCode, setCopiedCode] = useState(false);
 
   const finding = findings.find((f) => f.id === selectedId) ?? findings[0];
+  const repair = finding
+    ? repairs.find((item) => item.findingId === finding.id && item.mode === 'prompt')
+    : undefined;
+  const sourceGroundedPatch = repair?.sourceContextAvailable ? repair.patchDiff : undefined;
 
   const promptText = useMemo(() => {
     if (!finding) return '';
-    const diffSnippet = finding.aiHypothesis.diffLines
+    const diffSnippet = sourceGroundedPatch
+      ? sourceGroundedPatch
+      : finding.aiHypothesis.diffLines
       ? finding.aiHypothesis.diffLines
           .map((l) => `${l.type === 'added' ? '+' : l.type === 'removed' ? '-' : ' '} ${l.content}`)
           .join('\n')
-      : '// No repository source snippet attached — inspect target component in your editor.';
+      : '// No source-grounded patch is available. Connect the repository containing the affected source file to generate one.';
 
     return [
       `# BugHunter AI — Proposed Repair Prompt (v${promptSeed})`,
@@ -39,10 +45,15 @@ export const RepairPromptPage: React.FC = () => {
       `${finding.confirmedEvidence.summary}`,
       ``,
       `## Probable Cause (AI Hypothesis)`,
-      `${finding.aiHypothesis.probableCause}`,
+      finding.aiHypothesis.status === 'completed'
+        ? finding.aiHypothesis.probableCause
+        : 'No separate AI investigation has been generated for this finding.',
       ``,
       `## Requested Fix`,
-      `${finding.aiHypothesis.recommendedSolution}`,
+      repair?.promptText ?? finding.aiHypothesis.recommendedSolution,
+      ``,
+      `## AI Repair Explanation`,
+      repair?.promptText ?? 'Generate a repair to receive a source-specific explanation.',
       ``,
       `## Illustrative Code Context`,
       '```diff',
@@ -52,10 +63,11 @@ export const RepairPromptPage: React.FC = () => {
       `## Verification`,
       `After applying the repair, re-run relevant functional, visual, security, or accessibility checks against ${finding.pageUrl}.`,
     ].join('\n');
-  }, [finding, promptSeed]);
+  }, [finding, promptSeed, repair, sourceGroundedPatch]);
 
   const suggestedCodeText = useMemo(() => {
     if (!finding) return '';
+    if (sourceGroundedPatch) return sourceGroundedPatch;
     if (finding.aiHypothesis.suggestedCode) return finding.aiHypothesis.suggestedCode;
     if (finding.aiHypothesis.diffLines) {
       return finding.aiHypothesis.diffLines
@@ -64,7 +76,7 @@ export const RepairPromptPage: React.FC = () => {
         .join('\n');
     }
     return '// No direct source snippet available without connected repository access.';
-  }, [finding]);
+  }, [finding, sourceGroundedPatch]);
 
   if (!finding) return null;
 
@@ -124,13 +136,47 @@ export const RepairPromptPage: React.FC = () => {
             Probable Cause &amp; Suggested Fix
           </p>
           <p className="mt-1.5 text-xs leading-relaxed text-[#172522]">
-            {finding.aiHypothesis.probableCause}
+            {finding.aiHypothesis.status === 'completed'
+              ? finding.aiHypothesis.probableCause
+              : 'No separate AI investigation has been generated for this finding.'}
           </p>
           <p className="mt-2 text-xs leading-relaxed text-[#167F70]">
-            Fix: {finding.aiHypothesis.recommendedSolution}
+            Fix: {repair?.promptText ?? finding.aiHypothesis.recommendedSolution}
           </p>
         </div>
       </div>
+
+      {repair && (
+        <section className="rounded-[18px] border border-[#E5EFEB] bg-white p-5">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#687A76]">
+            Generated Repair
+          </p>
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#172522]">
+            {repair.promptText || 'No repair explanation was returned.'}
+          </p>
+          {sourceGroundedPatch ? (
+            <pre className="mt-4 overflow-x-auto rounded-xl bg-[#172522] p-4 text-xs leading-relaxed text-[#E5EFEB]">
+              {sourceGroundedPatch}
+            </pre>
+          ) : repair.sourceContextAvailable ? (
+            <p className="mt-3 text-xs text-[#687A76]">
+              The relevant source excerpt was provided to the AI, but it did not return a valid
+              patch for that file.
+            </p>
+          ) : (
+            <p className="mt-3 text-xs text-[#687A76]">
+              No source-grounded patch was generated. Connect the repository containing the
+              affected source file to request a specific code change.
+            </p>
+          )}
+          {repair.sourceContextAvailable && (
+            <p className="mt-3 text-xs text-[#687A76]">
+              A bounded, credential-redacted source excerpt was sent to the configured AI provider
+              for this repair.
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Large Copyable Prompt Area */}
       <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5 space-y-4">
@@ -153,11 +199,11 @@ export const RepairPromptPage: React.FC = () => {
               pill={false}
               onClick={() => {
                 setPromptSeed((s) => s + 1);
-                addToast({ title: 'Repair prompt regenerated', variant: 'info' });
+                addToast({ title: 'Repair prompt refreshed', variant: 'info' });
               }}
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Regenerate
+              Refresh Prompt
             </SecondaryButton>
           </div>
         </div>

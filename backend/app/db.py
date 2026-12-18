@@ -33,6 +33,11 @@ from .schemas import (
     UserSettingsResponse,
     UserSettingsUpdate,
 )
+from .source_context import (
+    MAX_SCAN_SOURCE_CONTEXT_BYTES,
+    MAX_SCAN_SOURCE_CONTEXT_FILES,
+    MAX_SOURCE_CONTEXT_FILE_BYTES,
+)
 from .supabase_client import get_supabase_client
 
 
@@ -202,6 +207,7 @@ def _to_repair(
         verified_at=row.get("verified_at"),
         finding_title=finding_title,
         repository_name=repository_name,
+        source_context_available=bool(row.get("source_context_available", False)),
         history=history or [],
     )
 
@@ -438,6 +444,58 @@ def scanner_update_scan(scan_id: str, fields: dict[str, Any]) -> None:
         return
     client = require_supabase_client()
     client.table("scans").update(fields).eq("id", scan_id).execute()
+
+
+def scanner_upsert_source_file(
+    *,
+    scan_id: str,
+    source_url: str,
+    source_path: str,
+    source_content: str,
+) -> bool:
+    content_bytes = len(source_content.encode("utf-8"))
+    if not source_content or content_bytes > MAX_SOURCE_CONTEXT_FILE_BYTES:
+        return False
+
+    client = require_supabase_client()
+    scan_res = (
+        client.table("scans")
+        .select("user_id")
+        .eq("id", scan_id)
+        .limit(1)
+        .execute()
+    )
+    if not scan_res.data:
+        raise ValueError("Cannot store source context for an unknown scan.")
+
+    rows = (
+        client.table("scan_source_files")
+        .select("source_url,content_bytes")
+        .eq("scan_id", scan_id)
+        .execute()
+        .data
+        or []
+    )
+    existing = next((row for row in rows if row["source_url"] == source_url), None)
+    if existing is None and len(rows) >= MAX_SCAN_SOURCE_CONTEXT_FILES:
+        return False
+    current_total = sum(int(row["content_bytes"]) for row in rows)
+    previous_bytes = int(existing["content_bytes"]) if existing else 0
+    if current_total - previous_bytes + content_bytes > MAX_SCAN_SOURCE_CONTEXT_BYTES:
+        return False
+
+    client.table("scan_source_files").upsert(
+        {
+            "scan_id": scan_id,
+            "user_id": str(scan_res.data[0]["user_id"]),
+            "source_url": source_url,
+            "source_path": source_path,
+            "source_content": source_content,
+            "content_bytes": content_bytes,
+        },
+        on_conflict="scan_id,source_url",
+    ).execute()
+    return True
 
 
 def scanner_upsert_scan_page(
@@ -838,6 +896,7 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
     patch_diff = payload.patch_diff
     explanation = payload.explanation
     files_changed = list(payload.files_changed)
+    source_context_available = False
 
     if not patch_diff or not explanation:
         latest_inv = _load_latest_investigations(client, [payload.finding_id]).get(
@@ -845,13 +904,30 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
         )
         target_file = files_changed[0] if files_changed else None
         file_content: str | None = None
+        source_res = (
+            client.table("scan_source_files")
+            .select("source_path,source_content")
+            .eq("scan_id", str(finding["scan_id"]))
+            .eq("user_id", user_id)
+            .eq("source_url", str(finding["affected_url"]))
+            .limit(1)
+            .execute()
+        )
+        if source_res.data:
+            source_row = source_res.data[0]
+            source_path = str(source_row["source_path"])
+            if not target_file or target_file == source_path:
+                target_file = source_path
+                file_content = str(source_row["source_content"])
         if repo_row and target_file:
-            file_content, _ = fetch_file_content(
-                repo_row["owner"],
-                repo_row["repo_name"],
-                target_file,
-                payload.base_branch or repo_row.get("default_branch") or "main",
-            )
+            if file_content is None:
+                file_content, _ = fetch_file_content(
+                    repo_row["owner"],
+                    repo_row["repo_name"],
+                    target_file,
+                    payload.base_branch or repo_row.get("default_branch") or "main",
+                )
+        source_context_available = bool(target_file and file_content)
         ai_repair = generate_repair_with_ai(
             title=str(finding["title"]),
             category=str(finding["category"]),
@@ -870,6 +946,7 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
             explanation = ai_repair["explanation"]
         if not files_changed and ai_repair["files_changed"]:
             files_changed = ai_repair["files_changed"]
+        source_context_available = bool(target_file and file_content)
 
     initial_status = "awaiting_approval" if payload.repair_mode == "github" else "suggested"
     repair_res = (
@@ -885,6 +962,7 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
                 "files_changed": files_changed,
                 "explanation": explanation,
                 "status": initial_status,
+                "source_context_available": source_context_available,
             }
         )
         .execute()

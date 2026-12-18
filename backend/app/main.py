@@ -189,10 +189,7 @@ async def get_scans(
 
 
 @app.post("/api/scans", response_model=ScanResponse, status_code=201)
-async def post_scan(
-    payload: ScanCreate,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> ScanResponse:
+async def post_scan(payload: ScanCreate, current_user: AuthenticatedUser = Depends(get_current_user)) -> ScanResponse:
     if payload.target_type == "upload":
         raise HTTPException(
             status_code=400,

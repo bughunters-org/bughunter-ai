@@ -30,7 +30,7 @@ export const OverviewPage: React.FC = () => {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#172522]">
-            Good morning, welcome to BugHunter AI.
+            Welcome to BugHunter AI.
           </h1>
           <p className="mt-1 text-sm text-[#687A76]">
             Monitor your website audits, findings and repair activity.

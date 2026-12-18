@@ -14,7 +14,9 @@ from .db import (
     scanner_insert_finding_and_investigation,
     scanner_update_scan,
     scanner_upsert_scan_page,
+    scanner_upsert_source_file,
 )
+from .source_context import MAX_SOURCE_CONTEXT_FILE_BYTES
 
 
 class PageAnalyzer(HTMLParser):
@@ -139,7 +141,7 @@ async def _analyze_linked_assets(
     testing_modules: dict[str, bool],
     viewports: list[str],
 ) -> list[dict[str, object]]:
-    from .source_scanner import _analyze_source
+    from .source_scanner import _analyze_source, redact_source_secrets
 
     supported_extensions = {".cjs", ".css", ".js", ".mjs", ".scss"}
 
@@ -220,6 +222,9 @@ async def _analyze_linked_assets(
         )
         for finding in asset_findings:
             finding["affected_url"] = asset_url
+            if len(content.encode("utf-8")) <= MAX_SOURCE_CONTEXT_FILE_BYTES:
+                finding["_source_path"] = PurePosixPath(path).as_posix().lstrip("/")
+                finding["_source_content"] = redact_source_secrets(content)
         return asset_findings
 
     asset_results = await asyncio.gather(
@@ -533,6 +538,45 @@ async def run_scan_job(
                     issues_count=len(pending_findings),
                     tested_at=now_iso,
                 )
+
+                source_contexts: dict[str, tuple[str, str]] = {}
+                page_source_path = (
+                    PurePosixPath(urlparse(str(response.url)).path).as_posix().lstrip("/")
+                    or "index.html"
+                )
+                if (
+                    "text/html" in response.headers.get("content-type", "").lower()
+                    and len(response.content) <= MAX_SOURCE_CONTEXT_FILE_BYTES
+                    and any(
+                        str(item.get("affected_url", url)) == url
+                        for item in pending_findings
+                    )
+                ):
+                    from .source_scanner import redact_source_secrets
+
+                    source_contexts[url] = (
+                        page_source_path,
+                        redact_source_secrets(response.text),
+                    )
+
+                for item in pending_findings:
+                    affected_url = str(item.get("affected_url", url))
+                    source_path = item.pop("_source_path", None)
+                    source_content = item.pop("_source_content", None)
+                    if source_path and source_content:
+                        source_contexts[affected_url] = (
+                            str(source_path),
+                            str(source_content),
+                        )
+
+                for source_url, (source_path, source_content) in source_contexts.items():
+                    await run_db(
+                        scanner_upsert_source_file,
+                        scan_id=scan_id,
+                        source_url=source_url,
+                        source_path=source_path,
+                        source_content=source_content,
+                    )
 
                 for item in pending_findings:
                     affected_url = str(item.get("affected_url", url))

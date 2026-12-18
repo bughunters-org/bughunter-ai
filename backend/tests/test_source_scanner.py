@@ -5,6 +5,7 @@ import zipfile
 from app.source_scanner import (
     _analyze_source,
     parse_github_repository,
+    redact_source_secrets,
     validate_source_archive,
 )
 from app.scanner import PageAnalyzer
@@ -106,6 +107,21 @@ class SourceArchiveTests(unittest.TestCase):
         )
 
         self.assertEqual(findings, [])
+
+    def test_redacts_credentials_and_private_key_bodies_from_source(self) -> None:
+        secret = "ghp_abcdefghijklmnopqrstuvwxyz123456"
+        private_key = (
+            "-----BEGIN PRIVATE KEY-----\nprivate-key-material\n"
+            "-----END PRIVATE KEY-----"
+        )
+
+        redacted = redact_source_secrets(
+            f"token = '{secret}'\n{private_key}"
+        )
+
+        self.assertNotIn(secret, redacted)
+        self.assertNotIn("private-key-material", redacted)
+        self.assertIn("[REDACTED PRIVATE KEY]", redacted)
 
     def test_reports_html_accessibility_and_source_security_without_exposing_secret(self) -> None:
         secret = "ghp_abcdefghijklmnopqrstuvwxyz123456"

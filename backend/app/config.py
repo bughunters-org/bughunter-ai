@@ -37,6 +37,17 @@ class SupabaseSettings:
         return {"configured": self.is_configured}
 
 
+@dataclass(frozen=True)
+class AIProviderSettings:
+    """Selected OpenAI-compatible AI provider settings."""
+
+    provider: str
+    api_key: str | None = field(default=None, repr=False)
+    model: str = ""
+    endpoint: str = ""
+    read_timeout_seconds: float = 180.0
+
+
 def _clean_env_value(name: str) -> str | None:
     raw = os.getenv(name)
     if raw is None:
@@ -65,6 +76,52 @@ def get_nvidia_model() -> str:
     """Read NVIDIA NIM model name with a sensible default."""
     load_backend_env()
     return _clean_env_value("NVIDIA_NIM_MODEL") or "meta/llama-3.1-70b-instruct"
+
+
+def _chat_completions_endpoint(base_url: str) -> str:
+    cleaned = base_url.rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+def get_ai_provider_settings() -> AIProviderSettings:
+    """Resolve provider-specific credentials and OpenAI-compatible endpoint settings."""
+    load_backend_env()
+    provider = (_clean_env_value("AI_PROVIDER") or "nvidia").lower()
+
+    if provider == "nvidia":
+        api_key = get_nvidia_api_key()
+        model = get_nvidia_model()
+        base_url = (
+            _clean_env_value("NVIDIA_NIM_BASE_URL")
+            or "https://integrate.api.nvidia.com/v1"
+        )
+    elif provider == "moonshot":
+        api_key = _clean_env_value("MOONSHOT_API_KEY")
+        model = _clean_env_value("MOONSHOT_MODEL") or "moonshot-v1-8k"
+        base_url = (
+            _clean_env_value("MOONSHOT_BASE_URL")
+            or "https://api.moonshot.ai/v1"
+        )
+    else:
+        raise ValueError("AI_PROVIDER must be either 'nvidia' or 'moonshot'.")
+
+    timeout_value = _clean_env_value("AI_READ_TIMEOUT_SECONDS") or "180"
+    try:
+        read_timeout_seconds = float(timeout_value)
+    except ValueError as exc:
+        raise ValueError("AI_READ_TIMEOUT_SECONDS must be a number between 30 and 600.") from exc
+    if not 30 <= read_timeout_seconds <= 600:
+        raise ValueError("AI_READ_TIMEOUT_SECONDS must be a number between 30 and 600.")
+
+    return AIProviderSettings(
+        provider=provider,
+        api_key=api_key,
+        model=model,
+        endpoint=_chat_completions_endpoint(base_url),
+        read_timeout_seconds=read_timeout_seconds,
+    )
 
 
 def get_github_token() -> str | None:
