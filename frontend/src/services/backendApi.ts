@@ -215,7 +215,9 @@ function mapModules(scan: ApiScan): ScanModuleProgress[] {
         scan.status === 'completed'
           ? `Completed across ${scan.pages_tested} ${unit}`
           : scan.status === 'failed'
-            ? scan.error_message || 'Scan failed'
+            ? scan.error_message
+              ? 'Stopped due to scan error'
+              : 'Scan failed'
             : scan.status === 'cancelled'
               ? 'Scan cancelled'
               : `Analyzed ${scan.pages_tested} ${unit}`,
@@ -260,6 +262,8 @@ function mapScan(scan: ApiScan): Scan {
     viewports: scan.scan_config.viewports ?? ['desktop', 'tablet', 'mobile'],
     issuesFound: scan.total_issues,
     status: scan.status === 'cancelled' ? 'failed' : scan.status,
+    rawStatus: scan.status,
+    errorMessage: scan.error_message ?? undefined,
     repoFullName: scan.scan_config.repo_full_name,
     branch: scan.scan_config.branch,
     modules: mapModules(scan),

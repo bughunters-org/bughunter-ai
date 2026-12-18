@@ -93,6 +93,8 @@ export interface Scan {
   viewports: ViewportOption[];
   issuesFound: number;
   status: ScanStatus;
+  rawStatus?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  errorMessage?: string;
   repoFullName?: string;
   branch?: string;
   modules: ScanModuleProgress[];

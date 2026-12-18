@@ -1,6 +1,8 @@
 """Supabase PostgreSQL repository layer with strict per-user ownership checks."""
 
 import asyncio
+import errno
+import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
@@ -38,7 +40,7 @@ from .source_context import (
     MAX_SCAN_SOURCE_CONTEXT_FILES,
     MAX_SOURCE_CONTEXT_FILE_BYTES,
 )
-from .supabase_client import get_supabase_client
+from .supabase_client import get_supabase_client, reset_supabase_client
 
 
 def _now_iso() -> str:
@@ -1206,6 +1208,34 @@ def get_overview_stats(user_id: str) -> OverviewStats:
     )
 
 
+def _is_transient_transport_error(exc: BaseException) -> bool:
+    """Return True when an exception looks like a transient socket or HTTP transport error."""
+    if isinstance(exc, HTTPException):
+        return False
+    if isinstance(exc, (OSError, httpx.TransportError, httpx.TimeoutException)):
+        return True
+    err_no = getattr(exc, "errno", None)
+    if err_no in (errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN)):
+        return True
+    return "resource temporarily unavailable" in str(exc).lower()
+
+
+def _run_with_transient_retry(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    """Execute a synchronous DB call with brief backoff and client reset on transient transport errors."""
+    last_exc: BaseException | None = None
+    for attempt in range(3):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            if not _is_transient_transport_error(exc) or attempt == 2:
+                raise
+            last_exc = exc
+            reset_supabase_client()
+            time.sleep(0.15 * (attempt + 1))
+    if last_exc is not None:  # pragma: no cover - defensive fallback
+        raise last_exc
+
+
 # Async wrapper helper for non-blocking execution in async routes/background tasks
 async def run_db(fn: Any, *args: Any, **kwargs: Any) -> Any:
-    return await asyncio.to_thread(fn, *args, **kwargs)
+    return await asyncio.to_thread(_run_with_transient_retry, fn, *args, **kwargs)
