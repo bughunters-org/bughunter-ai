@@ -120,6 +120,7 @@ export const NewScanPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     repositories,
+    userSettings,
     createScan,
     addToast,
   } = useApp();
@@ -129,15 +130,22 @@ export const NewScanPage: React.FC = () => {
   const [repoInput, setRepoInput] = useState('');
   const [selectedBranch, setSelectedBranch] = useState('');
   const [uploadChoice, setUploadChoice] = useState<UploadChoice>(null);
-  const [pageLimit, setPageLimit] = useState(25);
+  const [pageLimit, setPageLimit] = useState(
+    userSettings?.defaultScanConfig.pageLimit ?? 25
+  );
   const [crawlDepth, setCrawlDepth] = useState(3);
-  const [viewports, setViewports] = useState<ViewportOption[]>(['desktop', 'tablet', 'mobile']);
-  const [selectedModules, setSelectedModules] = useState<TestingCategory[]>([
-    'functional',
-    'ui_visual',
-    'security',
-    'accessibility',
-  ]);
+  const [viewports, setViewports] = useState<ViewportOption[]>(
+    userSettings?.defaultScanConfig.viewports?.length
+      ? userSettings.defaultScanConfig.viewports
+      : ['desktop', 'tablet', 'mobile']
+  );
+  const [selectedModules, setSelectedModules] = useState<TestingCategory[]>(
+    userSettings?.defaultScanConfig.modules?.length
+      ? (userSettings.defaultScanConfig.modules.filter((m) =>
+          ['functional', 'ui_visual', 'security', 'accessibility'].includes(m)
+        ) as TestingCategory[])
+      : ['functional', 'ui_visual', 'security', 'accessibility']
+  );
   const [authorized, setAuthorized] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [compressing, setCompressing] = useState(false);

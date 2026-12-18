@@ -41,13 +41,13 @@ export const GitHubRepairPreviewPage: React.FC = () => {
     setApproveModalOpen(false);
     updateRepairStatus(repair.id, 'applied_to_branch', 'Pending', {
       timestamp: 'Just now',
-      label: 'Developer approved proposed repair (Demo)',
-      detail: `Simulated staging on branch ${repair.repairBranch} — awaiting live GitHub backend for real commit`,
+      label: 'Developer approved proposed repair',
+      detail: `Creating branch ${repair.repairBranch} and opening Pull Request on GitHub`,
       completed: true,
     });
     addToast({
-      title: `Repair ${repair.id} approved in demo`,
-      description: 'Real branch creation & PR dispatch happen when GitHub backend is connected.',
+      title: `Repair ${repair.id} approved`,
+      description: 'Creating branch and Pull Request via GitHub API.',
       variant: 'success',
     });
   };
@@ -67,15 +67,15 @@ export const GitHubRepairPreviewPage: React.FC = () => {
   };
 
   const handleRunVerification = () => {
-    updateRepairStatus(repair.id, 'verified', 'Passed', {
+    updateRepairStatus(repair.id, 'verified', undefined, {
       timestamp: 'Just now',
-      label: 'Simulated verification checks passed',
-      detail: 'Demo verification preview completed. Connect Playwright runner for live branch testing.',
+      label: 'Verification check triggered',
+      detail: 'Running live verification check against target URL.',
       completed: true,
     });
     addToast({
-      title: 'Simulated verification passed',
-      description: 'Live verification runs require a connected CI/Playwright backend.',
+      title: 'Verification started',
+      description: 'Live verification result will be recorded in repair history.',
       variant: 'info',
     });
   };
@@ -111,15 +111,15 @@ export const GitHubRepairPreviewPage: React.FC = () => {
       <div className="flex items-start gap-2.5 rounded-2xl border border-[#CBEFE6] bg-[#F6FCFA] px-4 py-3 text-xs text-[#172522]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#167F70]" />
         <span>
-          <strong>Developer Approval Gate:</strong> Branch creation, patch commits, and PR actions
-          reflect local demo transitions only until the FastAPI + GitHub App backend executes the
-          corresponding operation.
+          <strong>Developer Approval Gate:</strong> Approving this repair creates the branch,
+          commits the AI-generated patch, and opens a Pull Request on your connected GitHub
+          repository.
         </span>
       </div>
 
       {/* Metadata Summary */}
       <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5 sm:p-6">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+        <div className="grid grid-cols-1 items-start gap-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
           <div>
             <span className="text-[#687A76]">Repair ID &amp; Status</span>
             <div className="mt-1 flex items-center gap-2">
@@ -129,7 +129,7 @@ export const GitHubRepairPreviewPage: React.FC = () => {
           </div>
           <div>
             <span className="text-[#687A76]">Repository</span>
-            <p className="mt-1 font-mono font-semibold text-[#172522]">{repair.repository}</p>
+            <p className="mt-1 font-mono font-semibold text-[#172522]">{repair.repository || 'repository name not loaded'}</p>
           </div>
           <div>
             <span className="text-[#687A76]">Related Finding</span>
@@ -140,19 +140,19 @@ export const GitHubRepairPreviewPage: React.FC = () => {
               · {repair.findingTitle}
             </p>
           </div>
-          <div>
-            <span className="text-[#687A76]">Original Branch</span>
-            <p className="mt-1 inline-flex items-center gap-1 font-mono font-semibold text-[#172522]">
-              <GitBranch className="h-3.5 w-3.5 text-[#687A76]" />
-              {repair.originalBranch}
-            </p>
+          <div className="min-w-0">
+            <span className="block text-[#687A76]">Original Branch</span>
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono font-semibold text-[#172522]">
+              <GitBranch className="h-3.5 w-3.5 shrink-0 text-[#687A76]" />
+              <span className="truncate">{repair.originalBranch || 'main'}</span>
+            </div>
           </div>
-          <div className="sm:col-span-2">
-            <span className="text-[#687A76]">Proposed Repair Branch</span>
-            <p className="mt-1 inline-flex items-center gap-1 font-mono font-semibold text-[#167F70]">
-              <GitBranch className="h-3.5 w-3.5" />
-              {repair.repairBranch}
-            </p>
+          <div className="min-w-0 sm:col-span-2">
+            <span className="block text-[#687A76]">Proposed Repair Branch</span>
+            <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono font-semibold text-[#167F70]">
+              <GitBranch className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{repair.repairBranch || 'main'}</span>
+            </div>
           </div>
         </div>
       </div>

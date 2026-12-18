@@ -50,6 +50,8 @@ type GenericStatus =
   | 'completed'
   | 'failed'
   | 'pending'
+  | 'tested'
+  | 'skipped'
   | 'open'
   | 'investigating'
   | 'repair_ready'
@@ -71,6 +73,8 @@ type GenericStatus =
 
 const STATUS_MAP: Record<string, { label: string; classes: string }> = {
   completed: { label: 'Completed', classes: 'bg-[#EDF9F4] text-[#167F70] border-[#BBE9D8]' },
+  tested: { label: 'Tested', classes: 'bg-[#EDF9F4] text-[#167F70] border-[#BBE9D8]' },
+  skipped: { label: 'Skipped', classes: 'bg-[#F4F7F6] text-[#687A76] border-[#E5EFEB]' },
   verified: { label: 'Verified', classes: 'bg-[#EDF9F4] text-[#167F70] border-[#BBE9D8]' },
   Passed: { label: 'Passed', classes: 'bg-[#EDF9F4] text-[#167F70] border-[#BBE9D8]' },
   connected: { label: 'Connected', classes: 'bg-[#EDF9F4] text-[#167F70] border-[#BBE9D8]' },

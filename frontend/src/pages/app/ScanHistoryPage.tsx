@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Search, History, PlusCircle, ArrowUpRight } from 'lucide-react';
+import { Search, History, PlusCircle, ArrowUpRight, Trash2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { FilterDropdown } from '@/components/ui/LoadingSkeleton';
 import { StatusBadge } from '@/components/ui/Badges';
@@ -8,7 +8,7 @@ import { PrimaryButton } from '@/components/ui/Buttons';
 import { EmptyState } from '@/components/ui/EmptyState';
 
 export const ScanHistoryPage: React.FC = () => {
-  const { scans } = useApp();
+  const { scans, deleteScan } = useApp();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -154,20 +154,30 @@ export const ScanHistoryPage: React.FC = () => {
                       <StatusBadge status={scan.status} />
                     </td>
                     <td className="px-5 py-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          navigate(
-                            scan.status === 'running'
-                              ? `/app/live-scan?scanId=${scan.id}`
-                              : `/app/findings?scanId=${scan.id}`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5EFEB] bg-white px-3 py-1.5 text-xs font-medium text-[#172522] hover:border-[#5ED6C1]"
-                      >
-                        View Report
-                        <ArrowUpRight className="h-3.5 w-3.5 text-[#167F70]" />
-                      </button>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigate(
+                              scan.status === 'running' || scan.status === 'queued'
+                                ? `/app/live-scan?scanId=${scan.id}`
+                                : `/app/findings?scanId=${scan.id}`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#E5EFEB] bg-white px-3 py-1.5 text-xs font-medium text-[#172522] hover:border-[#5ED6C1]"
+                        >
+                          View Report
+                          <ArrowUpRight className="h-3.5 w-3.5 text-[#167F70]" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete scan"
+                          onClick={() => void deleteScan(scan.id)}
+                          className="inline-flex items-center justify-center rounded-lg border border-[#E5EFEB] bg-white p-1.5 text-[#687A76] hover:border-[#F6CED1] hover:text-[#B4323B]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

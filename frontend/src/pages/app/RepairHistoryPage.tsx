@@ -99,7 +99,7 @@ export const RepairHistoryPage: React.FC = () => {
 
 export const RepairDetailsPage: React.FC = () => {
   const { repairId } = useParams<{ repairId: string }>();
-  const { repairs, addToast } = useApp();
+  const { repairs, updateRepairStatus, addToast } = useApp();
   const [revertOpen, setRevertOpen] = useState(false);
 
   const repair = repairs.find((r) => r.id === repairId) ?? repairs[0];
@@ -109,10 +109,15 @@ export const RepairDetailsPage: React.FC = () => {
 
   const handleConfirmRevert = () => {
     setRevertOpen(false);
+    updateRepairStatus(repair.id, 'rejected', 'Not Run', {
+      timestamp: 'Just now',
+      label: 'Repair reverted',
+      detail: 'Developer reverted the proposed repair.',
+      completed: true,
+    });
     addToast({
-      title: 'Safe revert PR staged (Demo)',
-      description:
-        'A rollback always creates a safe new commit or pull request so later developer changes are never overwritten.',
+      title: 'Repair reverted',
+      description: 'The repair status has been updated in the backend.',
       variant: 'info',
     });
   };

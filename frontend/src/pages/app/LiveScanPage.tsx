@@ -1,18 +1,43 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Globe, Clock, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { Globe, Clock, ArrowRight, CheckCircle2, XCircle } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { backendApi } from '@/services/backendApi';
+import { ScanPageRecord } from '@/types';
 import { StatusBadge } from '@/components/ui/Badges';
 import { ScanProgressCard } from '@/components/app/ScanProgressCard';
 import { ScreenshotPreview } from '@/components/app/ScreenshotPreview';
-import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
+import { DestructiveButton, PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
 
 export const LiveScanPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { scans } = useApp();
+  const { scans, cancelScan } = useApp();
+  const [scanPages, setScanPages] = useState<ScanPageRecord[]>([]);
 
   const requestedId = searchParams.get('scanId');
   const activeScan = scans.find((s) => s.id === requestedId) ?? scans[0];
+  const activeScanId = activeScan?.id;
+  const activeScanStatus = activeScan?.status;
+  const activePagesTested = activeScan?.pagesTested ?? 0;
+
+  useEffect(() => {
+    if (!activeScanId) {
+      setScanPages([]);
+      return;
+    }
+    let cancelled = false;
+    backendApi
+      .listScanPages(activeScanId)
+      .then((pages) => {
+        if (!cancelled) setScanPages(pages);
+      })
+      .catch(() => {
+        if (!cancelled) setScanPages([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeScanId, activeScanStatus, activePagesTested]);
 
   if (!activeScan) {
     return (
@@ -63,6 +88,16 @@ export const LiveScanPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {(activeScan.status === 'queued' || activeScan.status === 'running') && (
+            <DestructiveButton
+              type="button"
+              size="sm"
+              onClick={() => void cancelScan(activeScan.id)}
+            >
+              <XCircle className="h-3.5 w-3.5" />
+              Cancel Scan
+            </DestructiveButton>
+          )}
           <Link to="/app/findings">
             <PrimaryButton size="sm" pill={false}>
               View Findings
@@ -173,12 +208,35 @@ export const LiveScanPage: React.FC = () => {
         </div>
 
         {/* Screenshot Preview */}
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-6">
           <ScreenshotPreview
             title={`Captured Viewport Preview — ${activeScan.websiteDomain}`}
             viewport={activeScan.viewports[0] ?? 'desktop'}
             placeholderNote="Live Playwright screenshots render here when the backend capture pipeline is attached."
           />
+
+          {scanPages.length > 0 && (
+            <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5">
+              <h3 className="font-display text-base font-semibold text-[#172522]">
+                {activeScan.targetType === 'website' ? 'Scanned Pages' : 'Analyzed Files'} (
+                {scanPages.length})
+              </h3>
+              <div className="mt-3 max-h-60 overflow-y-auto divide-y divide-[#E5EFEB]">
+                {scanPages.map((p) => (
+                  <div key={p.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                    <span className="truncate font-mono text-[#172522]">{p.pageUrl}</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {p.httpStatus && (
+                        <span className="text-[#687A76]">HTTP {p.httpStatus}</span>
+                      )}
+                      <span className="text-[#687A76]">{p.issuesCount} issues</span>
+                      <StatusBadge status={p.status} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

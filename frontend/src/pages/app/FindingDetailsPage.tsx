@@ -15,12 +15,14 @@ import { useApp } from '@/context/AppContext';
 import { SeverityBadge, StatusBadge } from '@/components/ui/Badges';
 import { ScreenshotPreview } from '@/components/app/ScreenshotPreview';
 import { PrimaryButton, SecondaryButton } from '@/components/ui/Buttons';
+import { FindingStatus } from '@/types';
 import { CATEGORY_LABELS } from '@/utils/format';
 
 export const FindingDetailsPage: React.FC = () => {
   const { findingId } = useParams<{ findingId: string }>();
   const navigate = useNavigate();
-  const { findings, createRepairFromFinding, regenerateInvestigation } = useApp();
+  const { findings, createRepairFromFinding, regenerateInvestigation, updateFindingStatus } =
+    useApp();
 
   const finding = findings.find((f) => f.id === findingId) ?? findings[0];
 
@@ -70,6 +72,18 @@ export const FindingDetailsPage: React.FC = () => {
               </span>
               <SeverityBadge severity={finding.severity} />
               <StatusBadge status={finding.status} />
+              <select
+                aria-label="Update finding status"
+                value={finding.status}
+                onChange={(e) => updateFindingStatus(finding.id, e.target.value as FindingStatus)}
+                className="ml-auto h-7 rounded-lg border border-[#E5EFEB] bg-white px-2 text-xs font-medium text-[#172522] focus:border-[#5ED6C1] focus:outline-none"
+              >
+                <option value="open">Open</option>
+                <option value="investigating">Investigating</option>
+                <option value="repair_ready">Repair Ready</option>
+                <option value="verified">Verified</option>
+                <option value="dismissed">Dismissed</option>
+              </select>
             </div>
 
             <h1 className="font-display text-xl sm:text-2xl font-bold text-[#172522]">

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityEvent,
   Finding,
@@ -10,6 +10,7 @@ import {
   ScanSubmission,
   ToastMessage,
   UserProfile,
+  UserSettings,
 } from '@/types';
 import { backendApi } from '@/services/backendApi';
 import { useAuth } from '@/context/AuthContext';
@@ -20,6 +21,7 @@ interface AppContextValue {
   findings: Finding[];
   repairs: RepairRecord[];
   repositories: GitHubRepository[];
+  userSettings: UserSettings | null;
   activities: ActivityEvent[];
   toasts: ToastMessage[];
   githubConnected: boolean;
@@ -27,6 +29,8 @@ interface AppContextValue {
   addToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
   createScan: (scan: ScanSubmission) => Promise<Scan | null>;
+  cancelScan: (scanId: string) => Promise<void>;
+  deleteScan: (scanId: string) => Promise<void>;
   updateFindingStatus: (findingId: string, status: FindingStatus) => void;
   regenerateInvestigation: (findingId: string) => void;
   updateRepairStatus: (
@@ -39,9 +43,19 @@ interface AppContextValue {
     finding: Finding,
     mode: 'prompt' | 'github'
   ) => Promise<RepairRecord | null>;
+  connectRepository: (input: {
+    owner: string;
+    repoName: string;
+    defaultBranch?: string;
+  }) => Promise<GitHubRepository | null>;
+  deleteRepository: (repoId: string) => Promise<void>;
   toggleGitHubConnection: (connected: boolean) => void;
   toggleRepoConnection: (repoId: string) => void;
   updateUser: (partial: Partial<UserProfile>) => void;
+  updateUserSettings: (update: {
+    defaultScanConfig?: UserSettings['defaultScanConfig'];
+    emailNotifications?: boolean;
+  }) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | undefined>(undefined);
@@ -68,6 +82,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [findings, setFindings] = useState<Finding[]>([]);
   const [repairs, setRepairs] = useState<RepairRecord[]>([]);
   const [repositories, setRepositories] = useState<GitHubRepository[]>([]);
+  const [userSettings, setUserSettings] = useState<UserSettings | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [githubConnected, setGithubConnected] = useState<boolean>(false);
   const backendErrorShown = useRef(false);
@@ -91,20 +106,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setFindings([]);
       setRepairs([]);
       setRepositories([]);
+      setUserSettings(null);
       return;
     }
 
     try {
-      const [nextScans, nextFindings, nextRepairs, nextRepos] = await Promise.all([
+      const [nextScans, nextFindings, nextRepairs, nextRepos, nextSettings] = await Promise.all([
         backendApi.listScans(),
         backendApi.listFindings(),
         backendApi.listRepairs(),
         backendApi.listRepositories(),
+        backendApi.getSettings().catch(() => null),
       ]);
       setScans(nextScans);
       setFindings(nextFindings);
       setRepairs(nextRepairs);
       setRepositories(nextRepos);
+      if (nextSettings) setUserSettings(nextSettings);
       setGithubConnected(nextRepos.length > 0);
       backendErrorShown.current = false;
     } catch (error) {
@@ -153,6 +171,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [addToast]
   );
 
+  const cancelScan = useCallback(
+    async (scanId: string) => {
+      try {
+        const updated = await backendApi.cancelScan(scanId);
+        setScans((prev) => prev.map((s) => (s.id === scanId ? updated : s)));
+        addToast({ title: 'Scan cancelled', variant: 'info' });
+      } catch (error) {
+        addToast({
+          title: 'Could not cancel scan',
+          description: getErrorMessage(error),
+          variant: 'error',
+        });
+      }
+    },
+    [addToast]
+  );
+
+  const deleteScan = useCallback(
+    async (scanId: string) => {
+      try {
+        await backendApi.deleteScan(scanId);
+        setScans((prev) => prev.filter((s) => s.id !== scanId));
+        setFindings((prev) => prev.filter((f) => f.scanId !== scanId));
+        addToast({ title: 'Scan deleted', variant: 'success' });
+      } catch (error) {
+        addToast({
+          title: 'Could not delete scan',
+          description: getErrorMessage(error),
+          variant: 'error',
+        });
+      }
+    },
+    [addToast]
+  );
+
   const updateFindingStatus = useCallback(
     async (findingId: string, status: FindingStatus) => {
       try {
@@ -174,16 +227,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const regenerateInvestigation = useCallback(
     async (findingId: string) => {
       try {
+        await backendApi.createInvestigation(findingId);
         const finding = await backendApi.getFinding(findingId);
         setFindings((prev) => prev.map((item) => (item.id === findingId ? finding : item)));
         addToast({
-          title: 'Investigation refreshed',
-          description: 'Showing the latest investigation saved by the backend.',
-          variant: 'info',
+          title: 'AI Investigation complete',
+          description: 'Fresh AI root-cause analysis has been generated and saved.',
+          variant: 'success',
         });
       } catch (error) {
         addToast({
-          title: 'Could not refresh investigation',
+          title: 'Could not run AI investigation',
           description: getErrorMessage(error),
           variant: 'error',
         });
@@ -244,11 +298,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (existing) return existing;
 
       try {
+        const defaultRepo = mode === 'github' ? repositories[0] : undefined;
         const repair = await backendApi.createRepair({
           findingId: finding.id,
           mode,
+          repositoryId: defaultRepo?.id,
+          originalBranch: defaultRepo?.defaultBranch,
+          repairBranch:
+            mode === 'github' ? `bughunter/fix-${finding.id.slice(0, 8)}` : undefined,
           filePath: finding.aiHypothesis.filePath ?? finding.confirmedEvidence.sourceFile,
-          promptText: finding.aiHypothesis.recommendedSolution,
         });
         setRepairs((prev) => [repair, ...prev]);
         try {
@@ -273,37 +331,149 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     },
-    [addToast, repairs]
+    [addToast, repairs, repositories]
+  );
+
+  const connectRepository = useCallback(
+    async (input: { owner: string; repoName: string; defaultBranch?: string }) => {
+      try {
+        const repo = await backendApi.connectRepository(input);
+        setRepositories((prev) => [repo, ...prev.filter((r) => r.id !== repo.id)]);
+        setGithubConnected(true);
+        addToast({
+          title: 'Repository connected',
+          description: `${repo.fullName} is now linked.`,
+          variant: 'success',
+        });
+        return repo;
+      } catch (error) {
+        addToast({
+          title: 'Could not connect repository',
+          description: getErrorMessage(error),
+          variant: 'error',
+        });
+        return null;
+      }
+    },
+    [addToast]
+  );
+
+  const deleteRepository = useCallback(
+    async (repoId: string) => {
+      try {
+        await backendApi.deleteRepository(repoId);
+        setRepositories((prev) => {
+          const next = prev.filter((r) => r.id !== repoId);
+          setGithubConnected(next.length > 0);
+          return next;
+        });
+        addToast({ title: 'Repository removed', variant: 'info' });
+      } catch (error) {
+        addToast({
+          title: 'Could not remove repository',
+          description: getErrorMessage(error),
+          variant: 'error',
+        });
+      }
+    },
+    [addToast]
   );
 
   const toggleGitHubConnection = useCallback(
     (connected: boolean) => {
-      setGithubConnected(false);
-      addToast({
-        title: connected ? 'GitHub integration unavailable' : 'GitHub disconnected',
-        description: connected
-          ? 'Repository authorization is not available from the backend yet.'
-          : 'GitHub repository access is disconnected.',
-        variant: connected ? 'warning' : 'info',
-      });
+      if (!connected) {
+        setGithubConnected(false);
+        addToast({
+          title: 'GitHub disconnected',
+          description: 'GitHub repository access is disconnected.',
+          variant: 'info',
+        });
+        return;
+      }
+      setGithubConnected(repositories.length > 0);
+      if (repositories.length === 0) {
+        addToast({
+          title: 'No repositories connected',
+          description: 'Add a repository on the GitHub Integration page to connect.',
+          variant: 'info',
+        });
+      }
     },
-    [addToast]
+    [addToast, repositories.length]
   );
 
   const toggleRepoConnection = useCallback(
-    (_repoId: string) => {
-      addToast({
-        title: 'Repository sync unavailable',
-        description: 'The backend does not provide repository synchronization yet.',
-        variant: 'warning',
-      });
+    (repoId: string) => {
+      void deleteRepository(repoId);
+    },
+    [deleteRepository]
+  );
+
+  const updateUser = useCallback(
+    (partial: Partial<UserProfile>) => {
+      setUser((prev) => ({ ...prev, ...partial }));
+      if (partial.name) {
+        void backendApi.updateProfile({ fullName: partial.name }).catch(() => undefined);
+      }
+    },
+    []
+  );
+
+  const updateUserSettings = useCallback(
+    async (update: {
+      defaultScanConfig?: UserSettings['defaultScanConfig'];
+      emailNotifications?: boolean;
+    }): Promise<boolean> => {
+      try {
+        const next = await backendApi.updateSettings(update);
+        setUserSettings(next);
+        return true;
+      } catch (error) {
+        addToast({
+          title: 'Could not save settings',
+          description: getErrorMessage(error),
+          variant: 'error',
+        });
+        return false;
+      }
     },
     [addToast]
   );
 
-  const updateUser = useCallback((partial: Partial<UserProfile>) => {
-    setUser((prev) => ({ ...prev, ...partial }));
-  }, []);
+  const activities = useMemo<ActivityEvent[]>(() => {
+    const events: ActivityEvent[] = [];
+    scans.slice(0, 4).forEach((scan) => {
+      events.push({
+        id: `act-scan-${scan.id}`,
+        type: 'scan_completed',
+        title: `Scan ${scan.status}: ${scan.websiteDomain}`,
+        description: `${scan.pagesTested} tested · ${scan.issuesFound} issues found`,
+        timestamp: `${scan.date} ${scan.startedAt}`,
+        targetId: scan.id,
+      });
+    });
+    findings.slice(0, 4).forEach((finding) => {
+      events.push({
+        id: `act-finding-${finding.id}`,
+        type: 'finding_detected',
+        title: finding.title,
+        description: `${finding.severity.toUpperCase()} · ${finding.pageUrl}`,
+        timestamp: finding.detectedAt.slice(0, 10),
+        targetId: finding.id,
+      });
+    });
+    repairs.slice(0, 4).forEach((repair) => {
+      events.push({
+        id: `act-repair-${repair.id}`,
+        type: repair.status === 'verified' ? 'verification_completed' : 'repair_approved',
+        title: `Repair ${repair.status.replace('_', ' ')}: ${repair.findingTitle}`,
+        description: repair.repository || 'Prompt repair',
+        timestamp: repair.date,
+        targetId: repair.id,
+      });
+    });
+    return events.slice(0, 8);
+  }, [scans, findings, repairs]);
 
   return (
     <AppContext.Provider
@@ -313,20 +483,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         findings,
         repairs,
         repositories,
-        activities: [],
+        userSettings,
+        activities,
         toasts,
         githubConnected,
-        githubAccountHandle: '',
+        githubAccountHandle: repositories[0]?.fullName.split('/')[0] ?? '',
         addToast,
         dismissToast,
         createScan,
+        cancelScan,
+        deleteScan,
         updateFindingStatus,
         regenerateInvestigation,
         updateRepairStatus,
         createRepairFromFinding,
+        connectRepository,
+        deleteRepository,
         toggleGitHubConnection,
         toggleRepoConnection,
         updateUser,
+        updateUserSettings,
       }}
     >
       {children}

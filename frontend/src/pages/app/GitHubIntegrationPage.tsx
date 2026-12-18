@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Github, GitBranch, ShieldCheck, Info, Link2Off } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Github, GitBranch, ShieldCheck, Info, Link2Off, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { PrimaryButton, SecondaryButton, DestructiveButton } from '@/components/ui/Buttons';
 import { StatusBadge } from '@/components/ui/Badges';
@@ -10,13 +10,54 @@ export const GitHubIntegrationPage: React.FC = () => {
     repositories,
     githubConnected,
     githubAccountHandle,
+    connectRepository,
+    deleteRepository,
     toggleGitHubConnection,
-    toggleRepoConnection,
+    addToast,
   } = useApp();
 
   const [selectedRepoId, setSelectedRepoId] = useState(repositories[0]?.id ?? '');
   const activeRepo = repositories.find((r) => r.id === selectedRepoId) ?? repositories[0];
   const [selectedBranch, setSelectedBranch] = useState(activeRepo?.defaultBranch ?? 'main');
+  const [repoInput, setRepoInput] = useState('');
+  const [branchInput, setBranchInput] = useState('main');
+  const [connecting, setConnecting] = useState(false);
+
+  useEffect(() => {
+    if (activeRepo) {
+      setSelectedRepoId(activeRepo.id);
+      setSelectedBranch(activeRepo.defaultBranch);
+    }
+  }, [activeRepo]);
+
+  const handleConnectRepo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = repoInput
+      .trim()
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/^\/+|\/+$/g, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    if (parts.length < 2) {
+      addToast({
+        title: 'Invalid repository format',
+        description: 'Enter owner/repository (for example: octocat/hello-world).',
+        variant: 'error',
+      });
+      return;
+    }
+    setConnecting(true);
+    const created = await connectRepository({
+      owner: parts[0],
+      repoName: parts[1],
+      defaultBranch: branchInput.trim() || 'main',
+    });
+    setConnecting(false);
+    if (created) {
+      setRepoInput('');
+      setBranchInput('main');
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -70,18 +111,45 @@ export const GitHubIntegrationPage: React.FC = () => {
               <Link2Off className="h-3.5 w-3.5" />
               Disconnect
             </DestructiveButton>
-          ) : (
+          ) : null}
+        </div>
+
+        <form onSubmit={handleConnectRepo} className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="sm:col-span-6">
+            <label className="block text-xs font-medium text-[#172522]">
+              Connect Repository (owner/repo or GitHub URL)
+            </label>
+            <input
+              type="text"
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+              placeholder="e.g., vercel/next.js"
+              className="mt-1.5 h-10 w-full rounded-xl border border-[#E5EFEB] px-3 text-sm focus:border-[#5ED6C1] focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-medium text-[#172522]">Default Branch</label>
+            <input
+              type="text"
+              value={branchInput}
+              onChange={(e) => setBranchInput(e.target.value)}
+              placeholder="main"
+              className="mt-1.5 h-10 w-full rounded-xl border border-[#E5EFEB] px-3 text-sm focus:border-[#5ED6C1] focus:outline-none"
+            />
+          </div>
+          <div className="sm:col-span-3 flex items-end">
             <PrimaryButton
-              type="button"
+              type="submit"
               size="md"
               pill={false}
-              disabled
+              loading={connecting}
+              className="w-full justify-center"
             >
-              <Github className="h-4 w-4" />
-              GitHub integration unavailable
+              <Plus className="h-4 w-4" />
+              Connect Repo
             </PrimaryButton>
-          )}
-        </div>
+          </div>
+        </form>
 
         {/* Selector & Permissions */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -185,10 +253,10 @@ export const GitHubIntegrationPage: React.FC = () => {
                   type="button"
                   size="sm"
                   pill={false}
-                  disabled={!githubConnected}
-                  onClick={() => toggleRepoConnection(repo.id)}
+                  onClick={() => void deleteRepository(repo.id)}
                 >
-                  {repo.status === 'connected' ? 'Pause Sync' : 'Enable Sync'}
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove
                 </SecondaryButton>
               </div>
             </div>

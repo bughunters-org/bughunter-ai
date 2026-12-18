@@ -15,6 +15,7 @@ from .db import (
     create_scan,
     delete_repository,
     delete_scan,
+    generate_investigation_for_finding,
     get_finding,
     get_or_create_profile,
     get_or_create_user_settings,
@@ -417,6 +418,18 @@ async def post_finding_investigation(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ) -> AIInvestigationResponse:
     return await run_db(create_investigation, current_user.id, finding_id, payload)
+
+
+@app.post(
+    "/api/findings/{finding_id}/investigate",
+    response_model=AIInvestigationResponse,
+    status_code=201,
+)
+async def post_run_ai_investigation(
+    finding_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+) -> AIInvestigationResponse:
+    return await run_db(generate_investigation_for_finding, current_user.id, finding_id)
 
 
 # ---------------------------------------------------------------------------

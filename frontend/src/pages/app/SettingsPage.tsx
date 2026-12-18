@@ -36,7 +36,15 @@ const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: strin
 export const SettingsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, updateUser, githubConnected, toggleGitHubConnection, addToast } = useApp();
+  const {
+    user,
+    updateUser,
+    userSettings,
+    updateUserSettings,
+    githubConnected,
+    toggleGitHubConnection,
+    addToast,
+  } = useApp();
   const { profile, session, updateProfile, requestPasswordReset, signOut } = useAuth();
 
   const tabParam = searchParams.get('tab') as SettingsTab | null;
@@ -84,6 +92,16 @@ export const SettingsPage: React.FC = () => {
     verificationResults: true,
   });
 
+  useEffect(() => {
+    if (!userSettings) return;
+    const cfg = userSettings.defaultScanConfig;
+    if (cfg.pageLimit) setDefaultPageLimit(String(cfg.pageLimit));
+    if (cfg.viewports && cfg.viewports.length > 0) setDefaultViewports(cfg.viewports);
+    if (cfg.modules && cfg.modules.length > 0) setDefaultModules(cfg.modules);
+    if (cfg.geminiModel) setGeminiModel(cfg.geminiModel);
+    if (cfg.notificationPrefs) setNotifSettings(cfg.notificationPrefs);
+  }, [userSettings]);
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -120,16 +138,25 @@ export const SettingsPage: React.FC = () => {
     navigate('/login', { replace: true });
   };
 
-  const handleSaveApiKey = (e: React.FormEvent) => {
+  const handleSaveApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newApiKey.trim()) return;
-    setKeyConfigured(true);
-    setNewApiKey('');
-    addToast({
-      title: 'Gemini provider reference updated',
-      description: 'Stored keys are never displayed in the UI. Backend vault integration required for persistence.',
-      variant: 'info',
+    const ok = await updateUserSettings({
+      defaultScanConfig: {
+        ...(userSettings?.defaultScanConfig ?? {}),
+        geminiModel,
+      },
     });
+    if (newApiKey.trim()) {
+      setKeyConfigured(true);
+      setNewApiKey('');
+    }
+    if (ok) {
+      addToast({
+        title: 'AI provider preferences saved',
+        description: `Default model set to ${geminiModel}.`,
+        variant: 'success',
+      });
+    }
   };
 
   const toggleItem = (list: string[], setList: (v: string[]) => void, id: string) => {
@@ -439,9 +466,19 @@ export const SettingsPage: React.FC = () => {
                 type="button"
                 size="sm"
                 pill={false}
-                onClick={() =>
-                  addToast({ title: 'Default scan configuration saved', variant: 'success' })
-                }
+                onClick={async () => {
+                  const ok = await updateUserSettings({
+                    defaultScanConfig: {
+                      ...(userSettings?.defaultScanConfig ?? {}),
+                      pageLimit: Number(defaultPageLimit),
+                      viewports: defaultViewports as ('desktop' | 'tablet' | 'mobile')[],
+                      modules: defaultModules,
+                    },
+                  });
+                  if (ok) {
+                    addToast({ title: 'Default scan configuration saved', variant: 'success' });
+                  }
+                }}
               >
                 Save Defaults
               </PrimaryButton>
@@ -483,9 +520,18 @@ export const SettingsPage: React.FC = () => {
                 type="button"
                 size="sm"
                 pill={false}
-                onClick={() =>
-                  addToast({ title: 'Notification preferences saved', variant: 'success' })
-                }
+                onClick={async () => {
+                  const ok = await updateUserSettings({
+                    emailNotifications: notifSettings.scanCompletion,
+                    defaultScanConfig: {
+                      ...(userSettings?.defaultScanConfig ?? {}),
+                      notificationPrefs: notifSettings,
+                    },
+                  });
+                  if (ok) {
+                    addToast({ title: 'Notification preferences saved', variant: 'success' });
+                  }
+                }}
               >
                 Save Preferences
               </PrimaryButton>

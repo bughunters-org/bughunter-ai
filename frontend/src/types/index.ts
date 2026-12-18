@@ -42,6 +42,34 @@ export type ScanSubmission = ScanOptions & (
   | { targetType: 'upload'; file: File }
 );
 
+export interface ScanPageRecord {
+  id: string;
+  scanId: string;
+  pageUrl: string;
+  pageTitle?: string;
+  httpStatus?: number;
+  status: 'pending' | 'running' | 'tested' | 'skipped' | 'failed';
+  loadTimeMs?: number;
+  issuesCount: number;
+  testedAt?: string;
+}
+
+export interface UserSettings {
+  defaultScanConfig: {
+    pageLimit?: number;
+    viewports?: ViewportOption[];
+    modules?: string[];
+    geminiModel?: string;
+    notificationPrefs?: {
+      scanCompletion: boolean;
+      criticalFindings: boolean;
+      repairApproval: boolean;
+      verificationResults: boolean;
+    };
+  };
+  emailNotifications: boolean;
+}
+
 export interface ScanModuleProgress {
   category: TestingCategory;
   label: string;

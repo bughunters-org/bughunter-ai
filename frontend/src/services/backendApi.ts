@@ -7,8 +7,10 @@ import {
   RepairStatus,
   Scan,
   ScanModuleProgress,
+  ScanPageRecord,
   ScanSubmission,
   TestingCategory,
+  UserSettings,
   ViewportOption,
 } from '@/types';
 
@@ -124,6 +126,34 @@ interface ApiRepository {
   repo_url: string;
   default_branch: string | null;
   connected_at: string;
+}
+
+interface ApiProfile {
+  id: string;
+  full_name: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ApiUserSettings {
+  user_id: string;
+  default_scan_config: Record<string, unknown>;
+  email_notifications: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+interface ApiScanPage {
+  id: string;
+  scan_id: string;
+  page_url: string;
+  page_title: string | null;
+  http_status: number | null;
+  status: 'pending' | 'running' | 'tested' | 'skipped' | 'failed';
+  load_time_ms: number | null;
+  issues_count: number;
+  tested_at: string | null;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -350,7 +380,61 @@ function mapRepository(repo: ApiRepository): GitHubRepository {
   };
 }
 
+function mapScanPage(page: ApiScanPage): ScanPageRecord {
+  return {
+    id: page.id,
+    scanId: page.scan_id,
+    pageUrl: page.page_url,
+    pageTitle: page.page_title ?? undefined,
+    httpStatus: page.http_status ?? undefined,
+    status: page.status,
+    loadTimeMs: page.load_time_ms ?? undefined,
+    issuesCount: page.issues_count,
+    testedAt: page.tested_at ?? undefined,
+  };
+}
+
+function mapUserSettings(settings: ApiUserSettings): UserSettings {
+  return {
+    defaultScanConfig: (settings.default_scan_config ?? {}) as UserSettings['defaultScanConfig'],
+    emailNotifications: settings.email_notifications,
+  };
+}
+
 export const backendApi = {
+  async getProfile(): Promise<ApiProfile> {
+    return request<ApiProfile>('/api/profile');
+  },
+
+  async updateProfile(update: { fullName?: string; avatarUrl?: string }): Promise<ApiProfile> {
+    return request<ApiProfile>('/api/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        full_name: update.fullName,
+        avatar_url: update.avatarUrl,
+      }),
+    });
+  },
+
+  async getSettings(): Promise<UserSettings> {
+    return mapUserSettings(await request<ApiUserSettings>('/api/settings'));
+  },
+
+  async updateSettings(update: {
+    defaultScanConfig?: UserSettings['defaultScanConfig'];
+    emailNotifications?: boolean;
+  }): Promise<UserSettings> {
+    return mapUserSettings(
+      await request<ApiUserSettings>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          default_scan_config: update.defaultScanConfig,
+          email_notifications: update.emailNotifications,
+        }),
+      })
+    );
+  },
+
   async listScans(): Promise<Scan[]> {
     return (await request<ApiScan[]>('/api/scans')).map(mapScan);
   },
@@ -414,6 +498,26 @@ export const backendApi = {
     return mapScan(await request<ApiScan>(`/api/scans/${encodeURIComponent(scanId)}`));
   },
 
+  async cancelScan(scanId: string): Promise<Scan> {
+    return mapScan(
+      await request<ApiScan>(`/api/scans/${encodeURIComponent(scanId)}/cancel`, {
+        method: 'POST',
+      })
+    );
+  },
+
+  async deleteScan(scanId: string): Promise<void> {
+    await request<void>(`/api/scans/${encodeURIComponent(scanId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async listScanPages(scanId: string): Promise<ScanPageRecord[]> {
+    return (
+      await request<ApiScanPage[]>(`/api/scans/${encodeURIComponent(scanId)}/pages`)
+    ).map(mapScanPage);
+  },
+
   async listFindings(): Promise<Finding[]> {
     return (await request<ApiFinding[]>('/api/findings')).map(mapFinding);
   },
@@ -438,7 +542,7 @@ export const backendApi = {
 
   async createInvestigation(
     findingId: string,
-    input: {
+    _input?: {
       probableCause?: string;
       impact?: string;
       recommendedSolution?: string;
@@ -446,23 +550,46 @@ export const backendApi = {
     }
   ): Promise<ApiInvestigation> {
     return request<ApiInvestigation>(
-      `/api/findings/${encodeURIComponent(findingId)}/investigations`,
+      `/api/findings/${encodeURIComponent(findingId)}/investigate`,
       {
         method: 'POST',
-        body: JSON.stringify({
-          probable_cause: input.probableCause,
-          impact: input.impact,
-          recommended_solution: input.recommendedSolution,
-          repair_prompt: input.repairPrompt,
-          model_name: 'bughunter-ai',
-          status: 'completed',
-        }),
       }
     );
   },
 
   async listRepositories(): Promise<GitHubRepository[]> {
     return (await request<ApiRepository[]>('/api/repositories')).map(mapRepository);
+  },
+
+  async connectRepository(input: {
+    owner: string;
+    repoName: string;
+    defaultBranch?: string;
+  }): Promise<GitHubRepository> {
+    const slug = `${input.owner}/${input.repoName}`.toLowerCase();
+    let hash = 0;
+    for (let i = 0; i < slug.length; i += 1) {
+      hash = (hash * 31 + slug.charCodeAt(i)) % 2147483647;
+    }
+    const githubRepoId = Math.max(1, Math.abs(hash));
+    return mapRepository(
+      await request<ApiRepository>('/api/repositories', {
+        method: 'POST',
+        body: JSON.stringify({
+          github_repo_id: githubRepoId,
+          owner: input.owner,
+          repo_name: input.repoName,
+          repo_url: `https://github.com/${input.owner}/${input.repoName}`,
+          default_branch: input.defaultBranch || 'main',
+        }),
+      })
+    );
+  },
+
+  async deleteRepository(repoId: string): Promise<void> {
+    await request<void>(`/api/repositories/${encodeURIComponent(repoId)}`, {
+      method: 'DELETE',
+    });
   },
 
   async listRepairs(): Promise<RepairRecord[]> {

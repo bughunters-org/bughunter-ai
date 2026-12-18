@@ -5,10 +5,14 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
+import httpx
 from fastapi import HTTPException, status
 from supabase import Client
 
+from .ai_service import generate_repair_with_ai, investigate_finding_with_ai
 from .auth import AuthenticatedUser
+from .config import get_nvidia_api_key
+from .github_service import create_repair_branch_and_pr, fetch_file_content
 from .schemas import (
     AIInvestigationCreate,
     AIInvestigationResponse,
@@ -507,19 +511,31 @@ def scanner_insert_finding_and_investigation(
     )
     finding_id = str(finding_res.data[0]["id"])
 
-    if create_investigation and (probable_cause or recommended_solution):
-        client.table("ai_investigations").insert(
-            {
-                "finding_id": finding_id,
-                "probable_cause": probable_cause,
-                "impact": impact,
-                "recommended_solution": recommended_solution,
-                "repair_prompt": repair_prompt,
-                "confidence": confidence,
-                "model_name": "bughunter-heuristic-v1",
-                "status": "completed",
-            }
-        ).execute()
+    if create_investigation and get_nvidia_api_key():
+        try:
+            ai_res = investigate_finding_with_ai(
+                title=title,
+                category=category,
+                severity=severity,
+                description=description,
+                affected_url=affected_url,
+                element_selector=element_selector,
+            )
+            client.table("ai_investigations").insert(
+                {
+                    "finding_id": finding_id,
+                    "probable_cause": ai_res["probable_cause"],
+                    "impact": ai_res["impact"],
+                    "recommended_solution": ai_res["recommended_solution"],
+                    "repair_prompt": ai_res["repair_prompt"],
+                    "suggested_code": ai_res["suggested_code"],
+                    "confidence": ai_res["confidence"],
+                    "model_name": ai_res["model_name"],
+                    "status": "completed",
+                }
+            ).execute()
+        except Exception:
+            pass
 
     return finding_id
 
@@ -637,6 +653,42 @@ def create_investigation(
                 "confidence": payload.confidence,
                 "model_name": payload.model_name,
                 "status": payload.status,
+            }
+        )
+        .execute()
+    )
+    return _to_investigation(res.data[0])
+
+
+def generate_investigation_for_finding(
+    user_id: str, finding_id: str
+) -> AIInvestigationResponse:
+    """Run a real NVIDIA NIM AI investigation for a finding and persist it."""
+    client = require_supabase_client()
+    finding = _get_owned_finding_row(client, finding_id, user_id)
+
+    ai_res = investigate_finding_with_ai(
+        title=str(finding["title"]),
+        category=str(finding["category"]),
+        severity=str(finding["severity"]),
+        description=str(finding["description"]),
+        affected_url=str(finding["affected_url"]),
+        element_selector=finding.get("element_selector"),
+    )
+
+    res = (
+        client.table("ai_investigations")
+        .insert(
+            {
+                "finding_id": finding_id,
+                "probable_cause": ai_res["probable_cause"],
+                "impact": ai_res["impact"],
+                "recommended_solution": ai_res["recommended_solution"],
+                "repair_prompt": ai_res["repair_prompt"],
+                "suggested_code": ai_res["suggested_code"],
+                "confidence": ai_res["confidence"],
+                "model_name": ai_res["model_name"],
+                "status": "completed",
             }
         )
         .execute()
@@ -766,6 +818,7 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
     finding = _get_owned_finding_row(client, payload.finding_id, user_id)
 
     repo_name: str | None = None
+    repo_row: dict[str, Any] | None = None
     if payload.repository_id:
         repo_res = (
             client.table("repositories")
@@ -782,6 +835,42 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
         repo_row = repo_res.data[0]
         repo_name = f"{repo_row['owner']}/{repo_row['repo_name']}"
 
+    patch_diff = payload.patch_diff
+    explanation = payload.explanation
+    files_changed = list(payload.files_changed)
+
+    if not patch_diff or not explanation:
+        latest_inv = _load_latest_investigations(client, [payload.finding_id]).get(
+            payload.finding_id
+        )
+        target_file = files_changed[0] if files_changed else None
+        file_content: str | None = None
+        if repo_row and target_file:
+            file_content, _ = fetch_file_content(
+                repo_row["owner"],
+                repo_row["repo_name"],
+                target_file,
+                payload.base_branch or repo_row.get("default_branch") or "main",
+            )
+        ai_repair = generate_repair_with_ai(
+            title=str(finding["title"]),
+            category=str(finding["category"]),
+            severity=str(finding["severity"]),
+            description=str(finding["description"]),
+            affected_url=str(finding["affected_url"]),
+            element_selector=finding.get("element_selector"),
+            recommended_solution=latest_inv.recommended_solution if latest_inv else None,
+            repo_full_name=repo_name,
+            target_file_path=target_file,
+            file_content=file_content,
+        )
+        if not patch_diff:
+            patch_diff = ai_repair["patch_diff"]
+        if not explanation:
+            explanation = ai_repair["explanation"]
+        if not files_changed and ai_repair["files_changed"]:
+            files_changed = ai_repair["files_changed"]
+
     initial_status = "awaiting_approval" if payload.repair_mode == "github" else "suggested"
     repair_res = (
         client.table("repairs")
@@ -792,9 +881,9 @@ def create_repair(user_id: str, payload: RepairCreate) -> RepairResponse:
                 "repair_mode": payload.repair_mode,
                 "base_branch": payload.base_branch,
                 "repair_branch": payload.repair_branch,
-                "patch_diff": payload.patch_diff,
-                "files_changed": payload.files_changed,
-                "explanation": payload.explanation,
+                "patch_diff": patch_diff,
+                "files_changed": files_changed,
+                "explanation": explanation,
                 "status": initial_status,
             }
         )
@@ -869,6 +958,107 @@ def update_repair(
     if new_status == "verified" and not repair_row.get("verified_at"):
         updates["verified_at"] = now
 
+    verification_result = payload.verification_result
+
+    # Real GitHub branch + commit + PR creation on approval/apply
+    if (
+        repair_row.get("repair_mode") == "github"
+        and new_status in ("approved", "applied")
+        and not repair_row.get("pull_request_url")
+    ):
+        repo_id = repair_row.get("repository_id")
+        if not repo_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Connect a GitHub repository before approving a GitHub repair.",
+            )
+        repo_res = (
+            client.table("repositories")
+            .select("*")
+            .eq("id", str(repo_id))
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not repo_res.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Repository not found"
+            )
+        repo_row = repo_res.data[0]
+        base_branch = str(repair_row.get("base_branch") or repo_row.get("default_branch") or "main")
+        repair_branch = str(
+            repair_row.get("repair_branch") or f"bughunter/fix-{repair_id[:8]}"
+        )
+        files = repair_row.get("files_changed") or []
+        target_file = str(files[0]) if files else None
+        patch_text = str(
+            updates.get("patch_diff") or repair_row.get("patch_diff") or ""
+        )
+        explanation_text = str(
+            updates.get("explanation") or repair_row.get("explanation") or ""
+        )
+
+        commit_content = (
+            f"# BugHunter AI Repair\n\n"
+            f"**Finding:** {finding_row.get('title')}\n"
+            f"**URL:** {finding_row.get('affected_url')}\n\n"
+            f"## Explanation\n{explanation_text}\n\n"
+            f"## Patch Diff\n```diff\n{patch_text}\n```\n"
+        )
+        if target_file:
+            existing_content, _ = fetch_file_content(
+                repo_row["owner"], repo_row["repo_name"], target_file, base_branch
+            )
+            if existing_content is not None and get_nvidia_api_key():
+                ai_file = generate_repair_with_ai(
+                    title=str(finding_row["title"]),
+                    category=str(finding_row["category"]),
+                    severity=str(finding_row["severity"]),
+                    description=str(finding_row["description"]),
+                    affected_url=str(finding_row["affected_url"]),
+                    element_selector=finding_row.get("element_selector"),
+                    recommended_solution=explanation_text,
+                    repo_full_name=f"{repo_row['owner']}/{repo_row['repo_name']}",
+                    target_file_path=target_file,
+                    file_content=existing_content,
+                )
+                if ai_file.get("updated_file_content"):
+                    commit_content = ai_file["updated_file_content"]
+
+        pr_info = create_repair_branch_and_pr(
+            owner=repo_row["owner"],
+            repo=repo_row["repo_name"],
+            base_branch=base_branch,
+            repair_branch=repair_branch,
+            title=str(finding_row.get("title") or "Automated fix"),
+            body=f"{explanation_text}\n\nGenerated by BugHunter AI for finding `{finding_row['id']}`.",
+            target_file_path=target_file if commit_content != "" and target_file and not commit_content.startswith("# BugHunter AI Repair") else None,
+            file_content=commit_content,
+        )
+        updates["base_commit_sha"] = pr_info["base_commit_sha"]
+        updates["repair_commit_sha"] = pr_info["repair_commit_sha"]
+        updates["repair_branch"] = pr_info["repair_branch"]
+        updates["pull_request_url"] = pr_info["pull_request_url"]
+
+    # Real HTTP verification check when marking verified
+    if new_status == "verified" and not verification_result:
+        affected_url = str(finding_row.get("affected_url") or "")
+        if affected_url.startswith(("http://", "https://")) and "uploaded-source.local" not in affected_url:
+            try:
+                with httpx.Client(timeout=10.0, follow_redirects=True) as http_client:
+                    check_resp = http_client.get(affected_url)
+                verification_result = {
+                    "result": "Passed" if check_resp.status_code < 400 else "Failed",
+                    "http_status": check_resp.status_code,
+                    "checked_url": affected_url,
+                }
+            except httpx.HTTPError as exc:
+                verification_result = {
+                    "result": "Failed",
+                    "error": str(exc),
+                    "checked_url": affected_url,
+                }
+
     updated_res = (
         client.table("repairs").update(updates).eq("id", repair_id).execute()
     )
@@ -879,7 +1069,7 @@ def update_repair(
             "action": payload.action or f"status_{new_status}",
             "previous_status": prev_status,
             "new_status": new_status,
-            "verification_result": payload.verification_result,
+            "verification_result": verification_result,
             "performed_by": user_id,
         }
     ).execute()

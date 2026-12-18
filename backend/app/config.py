@@ -53,3 +53,21 @@ def get_supabase_settings() -> SupabaseSettings:
         secret_key=_clean_env_value("SUPABASE_SECRET_KEY"),
         jwt_secret=_clean_env_value("SUPABASE_JWT_SECRET"),
     )
+
+
+def get_nvidia_api_key() -> str | None:
+    """Read NVIDIA NIM API key from `.env` or environment."""
+    load_backend_env()
+    return _clean_env_value("NVIDIA_API_KEY") or _clean_env_value("NVIDIA_NIM_API_KEY")
+
+
+def get_nvidia_model() -> str:
+    """Read NVIDIA NIM model name with a sensible default."""
+    load_backend_env()
+    return _clean_env_value("NVIDIA_NIM_MODEL") or "meta/llama-3.1-70b-instruct"
+
+
+def get_github_token() -> str | None:
+    """Read GitHub personal access / app token from `.env` or environment."""
+    load_backend_env()
+    return _clean_env_value("GITHUB_TOKEN")
