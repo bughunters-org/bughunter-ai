@@ -97,6 +97,15 @@ class ScanResponse(BaseModel):
 
 # 3. SCAN PAGES
 
+class ScanScreenshotResponse(BaseModel):
+    viewport: ViewportOption
+    url: str
+    baseline_scan_id: str | None = None
+    baseline_url: str | None = None
+    diff_url: str | None = None
+    changed_percent: float | None = Field(default=None, ge=0, le=100)
+
+
 class ScanPageResponse(BaseModel):
     id: str
     scan_id: str
@@ -107,6 +116,7 @@ class ScanPageResponse(BaseModel):
     load_time_ms: int | None = None
     issues_count: int
     tested_at: str | None = None
+    screenshots: list[ScanScreenshotResponse] = Field(default_factory=list)
 
 
 # 4. FINDINGS

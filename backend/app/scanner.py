@@ -13,11 +13,13 @@ from .db import (
     run_db,
     scanner_get_scan_status,
     scanner_insert_finding_and_investigation,
+    scanner_store_screenshot,
     scanner_update_scan,
     scanner_upsert_scan_page,
     scanner_upsert_source_file,
 )
 from .source_context import MAX_SOURCE_CONTEXT_FILE_BYTES
+from .ui_visual import MAX_SCREENSHOT_PAGES, UIVisualTester
 
 T = TypeVar("T")
 _NETWORK_ATTEMPTS = 3
@@ -298,8 +300,11 @@ async def run_scan_job(
     run_security = testing_modules.get("security", True)
     run_a11y = testing_modules.get("accessibility", True)
     run_ai = testing_modules.get("ai_investigation", True)
+    visual_tester: UIVisualTester | None = None
 
     try:
+        if run_visual:
+            visual_tester = await UIVisualTester.start(viewports)
         async with httpx.AsyncClient(
             follow_redirects=True,
             timeout=10.0,
@@ -554,6 +559,42 @@ async def run_scan_job(
                             }
                         )
 
+                    if run_visual and visual_tester:
+                        browser_findings, captures = await visual_tester.test_page(
+                            str(response.url),
+                            capture_screenshot=pages_tested <= MAX_SCREENSHOT_PAGES,
+                        )
+                        pending_findings.extend(browser_findings)
+                        for capture in captures:
+                            screenshot_info = await run_db(
+                                scanner_store_screenshot,
+                                scan_id=scan_id,
+                                page_url=str(response.url),
+                                viewport=str(capture["viewport"]),
+                                image_bytes=bytes(capture["image_bytes"]),
+                            )
+                            changed_percent = screenshot_info["changed_percent"]
+                            if changed_percent is not None and changed_percent >= 5:
+                                viewport = str(capture["viewport"])
+                                pending_findings.append(
+                                    {
+                                        "category": "visual",
+                                        "severity": "low",
+                                        "title": f"UI changed from the previous scan at {viewport} viewport",
+                                        "description": (
+                                            f"{changed_percent:.2f}% of rendered pixels on {url} "
+                                            "differ from the most recent completed scan with a "
+                                            "matching viewport. Dynamic content can cause expected "
+                                            "differences; review the captured screenshots."
+                                        ),
+                                        "element_selector": None,
+                                        "confidence": 65.0,
+                                        "probable_cause": "The rendered page differs from its previous captured appearance.",
+                                        "impact": "A layout or content change may affect the user experience.",
+                                        "recommended_solution": "Compare the current and previous scan screenshots and confirm whether the visual change is intended.",
+                                    }
+                                )
+
                     if depth < crawl_depth:
                         for link in sorted(analyzer.internal_links):
                             if link not in discovered:
@@ -692,3 +733,6 @@ async def run_scan_job(
                 "completed_at": datetime.now(timezone.utc).isoformat(),
             },
         )
+    finally:
+        if visual_tester:
+            await visual_tester.close()

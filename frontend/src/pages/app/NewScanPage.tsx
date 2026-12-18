@@ -152,9 +152,9 @@ const CORE_MODULES_CONFIG: {
   {
     id: 'ui_visual',
     title: 'UI & Visual Testing',
-    description: 'Check responsive configuration and viewport-related issues.',
+    description: 'Render pages at device sizes, capture screenshots, and detect layout overflow.',
     technicalDetails:
-      'Checks responsive viewport configuration for the selected desktop, tablet, and mobile profiles. This does not render screenshots.',
+      'Website scans render pages in headless Chromium at each selected device size, check horizontal overflow and off-screen controls, capture screenshots, and compare them with the latest completed scan. Screenshots are retained for the first 10 pages. GitHub and uploaded projects receive static source checks only.',
     icon: PanelsTopLeft,
   },
   {
@@ -725,7 +725,7 @@ export const NewScanPage: React.FC = () => {
             <SectionHeading
               number="02"
               title="Configure your scan"
-              subtitle="Choose which device profiles to check and adjust crawl limits."
+              subtitle="Choose rendered browser sizes and adjust crawl limits."
             />
             <span id="section-02-heading" className="sr-only">
               02 — Configure your scan
@@ -740,7 +740,7 @@ export const NewScanPage: React.FC = () => {
                     <span className="font-normal text-[#687A76]">(select one or more)</span>
                   </p>
                   <p className="text-[11px] text-[#687A76]">
-                    Used for responsive configuration checks. Does not render screenshots.
+                    Website scans render the page at these sizes and capture screenshots.
                   </p>
                 </div>
                 <span className="rounded-full border border-[#E5EFEB] bg-[#F6FCFA] px-2.5 py-0.5 text-[11px] font-medium text-[#167F70]">
@@ -807,6 +807,12 @@ export const NewScanPage: React.FC = () => {
                 >
                   <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   {errors.viewports}
+                </p>
+              )}
+              {targetType !== 'website' && (
+                <p className="mt-2 text-[11px] leading-relaxed text-[#687A76]">
+                  Browser rendering and screenshots require a live website URL. Repository and
+                  uploaded-source visual checks remain static and do not execute project code.
                 </p>
               )}
             </div>

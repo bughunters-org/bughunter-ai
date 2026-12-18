@@ -1,7 +1,12 @@
 """Supabase PostgreSQL repository layer with strict per-user ownership checks."""
 
 import asyncio
+import base64
+import hashlib
+import json
+import subprocess
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -29,6 +34,7 @@ from .schemas import (
     RepositoryResponse,
     ScanCreate,
     ScanPageResponse,
+    ScanScreenshotResponse,
     ScanResponse,
     UserSettingsResponse,
     UserSettingsUpdate,
@@ -39,6 +45,8 @@ from .source_context import (
     MAX_SOURCE_CONTEXT_FILE_BYTES,
 )
 from .supabase_client import get_supabase_client
+
+_VISUAL_DIFF_SCRIPT = Path(__file__).with_name("visual_diff.mjs")
 
 
 def _now_iso() -> str:
@@ -111,6 +119,7 @@ def _to_scan_page(row: dict[str, Any]) -> ScanPageResponse:
         load_time_ms=row.get("load_time_ms"),
         issues_count=int(row.get("issues_count", 0)),
         tested_at=row.get("tested_at"),
+        screenshots=row.get("screenshots") or [],
     )
 
 
@@ -415,6 +424,49 @@ def cancel_scan(user_id: str, scan_id: str) -> ScanResponse:
 def delete_scan(user_id: str, scan_id: str) -> None:
     client = require_supabase_client()
     _get_owned_scan_row(client, scan_id, user_id)
+    derived_screenshots = (
+        client.table("scan_screenshots")
+        .select("diff_object_path")
+        .eq("baseline_scan_id", scan_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    derived_paths = [
+        str(row["diff_object_path"])
+        for row in (derived_screenshots.data or [])
+        if row.get("diff_object_path")
+    ]
+    if derived_paths:
+        client.storage.from_("scan-screenshots").remove(derived_paths)
+    (
+        client.table("scan_screenshots")
+        .update(
+            {
+                "baseline_scan_id": None,
+                "baseline_object_path": None,
+                "diff_object_path": None,
+                "changed_percent": None,
+            }
+        )
+        .eq("baseline_scan_id", scan_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    screenshots_res = (
+        client.table("scan_screenshots")
+        .select("object_path,diff_object_path")
+        .eq("scan_id", scan_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    object_paths = [
+        path
+        for row in (screenshots_res.data or [])
+        for path in (row.get("object_path"), row.get("diff_object_path"))
+        if path
+    ]
+    if object_paths:
+        client.storage.from_("scan-screenshots").remove(object_paths)
     client.table("scans").delete().eq("id", scan_id).eq("user_id", user_id).execute()
 
 
@@ -428,7 +480,80 @@ def list_scan_pages(user_id: str, scan_id: str) -> list[ScanPageResponse]:
         .order("page_url", desc=False)
         .execute()
     )
-    return [_to_scan_page(r) for r in (res.data or [])]
+    page_rows = res.data or []
+    screenshot_res = (
+        client.table("scan_screenshots")
+        .select(
+            "page_url,viewport,object_path,diff_object_path,baseline_object_path,"
+            "baseline_scan_id,changed_percent"
+        )
+        .eq("scan_id", scan_id)
+        .eq("user_id", user_id)
+        .execute()
+    )
+    screenshots_by_page: dict[str, list[ScanScreenshotResponse]] = {}
+    storage = client.storage.from_("scan-screenshots")
+    screenshot_rows = screenshot_res.data or []
+    object_paths = list(
+        dict.fromkeys(
+            str(path)
+            for row in screenshot_rows
+            for path in (
+                row.get("object_path"),
+                row.get("baseline_object_path"),
+                row.get("diff_object_path"),
+            )
+            if path
+        )
+    )
+    signed_urls: dict[str, str] = {}
+    if object_paths:
+        signed_results = storage.create_signed_urls(object_paths, 3600)
+        for result in signed_results:
+            path = str(result.get("path") or "")
+            signed_url = result.get("signedURL") or result.get("signedUrl")
+            if not path or not signed_url:
+                raise RuntimeError("Supabase failed to sign a scan screenshot URL.")
+            signed_urls[path] = str(signed_url)
+
+    for row in screenshot_rows:
+        screenshot_path = str(row["object_path"])
+        signed_url = signed_urls.get(screenshot_path)
+        if not signed_url:
+            raise RuntimeError("Supabase did not return a signed URL for a scan screenshot.")
+        baseline_url: str | None = None
+        if row.get("baseline_object_path"):
+            baseline_url = signed_urls.get(str(row["baseline_object_path"]))
+            if not baseline_url:
+                raise RuntimeError("Supabase did not return a signed URL for a visual baseline.")
+        diff_url: str | None = None
+        if row.get("diff_object_path"):
+            diff_url = signed_urls.get(str(row["diff_object_path"]))
+            if not diff_url:
+                raise RuntimeError("Supabase did not return a signed URL for a pixel diff.")
+        screenshots_by_page.setdefault(str(row["page_url"]), []).append(
+            ScanScreenshotResponse(
+                viewport=row["viewport"],
+                url=str(signed_url),
+                baseline_scan_id=str(row["baseline_scan_id"])
+                if row.get("baseline_scan_id")
+                else None,
+                baseline_url=str(baseline_url) if baseline_url else None,
+                diff_url=str(diff_url) if diff_url else None,
+                changed_percent=float(row["changed_percent"])
+                if row.get("changed_percent") is not None
+                else None,
+            )
+        )
+    return [
+        _to_scan_page(
+            {
+                **row,
+                "screenshots": screenshots_by_page.get(str(row["page_url"]), []),
+            }
+        )
+        for row in page_rows
+    ]
 
 
 # Scanner internal persistence helpers (called via asyncio.to_thread)
@@ -526,6 +651,155 @@ def scanner_upsert_scan_page(
         .execute()
     )
     return str(res.data[0]["id"])
+
+
+def _pixelmatch_result(
+    current_image: bytes,
+    baseline_image: bytes | None,
+) -> dict[str, Any]:
+    request = {
+        "current": base64.b64encode(current_image).decode("ascii"),
+        "baseline": (
+            base64.b64encode(baseline_image).decode("ascii")
+            if baseline_image is not None
+            else None
+        ),
+    }
+    try:
+        result = subprocess.run(
+            ["node", str(_VISUAL_DIFF_SCRIPT)],
+            input=json.dumps(request),
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(
+            "Pixel comparison could not run. Install Node.js and the backend npm dependencies."
+        ) from exc
+    if result.returncode != 0:
+        raise RuntimeError(f"Pixel comparison failed: {result.stderr[:500]}")
+    try:
+        decoded = json.loads(result.stdout)
+        if not isinstance(decoded, dict):
+            raise ValueError("Pixel comparison returned an invalid response.")
+        return decoded
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("Pixel comparison returned invalid JSON.") from exc
+
+
+def scanner_store_screenshot(
+    *,
+    scan_id: str,
+    page_url: str,
+    viewport: str,
+    image_bytes: bytes,
+) -> dict[str, Any]:
+    client = require_supabase_client()
+    scan_res = (
+        client.table("scans")
+        .select("user_id")
+        .eq("id", scan_id)
+        .limit(1)
+        .execute()
+    )
+    if not scan_res.data:
+        raise RuntimeError("Cannot store a screenshot for a scan that no longer exists.")
+    user_id = str(scan_res.data[0]["user_id"])
+
+    previous_scans = (
+        client.table("scans")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("status", "completed")
+        .neq("id", scan_id)
+        .order("created_at", desc=True)
+        .limit(25)
+        .execute()
+    )
+    baseline_row: dict[str, Any] | None = None
+    previous_ids = [str(row["id"]) for row in (previous_scans.data or [])]
+    if previous_ids:
+        previous_screenshot = (
+            client.table("scan_screenshots")
+            .select("scan_id,object_path")
+            .in_("scan_id", previous_ids)
+            .eq("user_id", user_id)
+            .eq("page_url", page_url)
+            .eq("viewport", viewport)
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        if previous_screenshot.data:
+            baseline_row = previous_screenshot.data[0]
+
+    baseline_bytes: bytes | None = None
+    if baseline_row:
+        baseline_bytes = client.storage.from_("scan-screenshots").download(
+            str(baseline_row["object_path"])
+        )
+    comparison = _pixelmatch_result(image_bytes, baseline_bytes)
+    changed_percent = comparison.get("changedPercent")
+    current_png = base64.b64decode(comparison.get("currentPng") or "")
+    if not current_png:
+        raise RuntimeError("Pixel comparison returned no current screenshot.")
+    diff_bytes = (
+        base64.b64decode(comparison["diffPng"])
+        if comparison.get("diffPng")
+        else None
+    )
+    if len(current_png) > 4 * 1024 * 1024 or (
+        diff_bytes and len(diff_bytes) > 4 * 1024 * 1024
+    ):
+        raise RuntimeError("A rendered screenshot exceeds the 4 MB storage limit.")
+
+    page_hash = hashlib.sha256(page_url.encode("utf-8")).hexdigest()[:20]
+    object_path = f"{user_id}/{scan_id}/{page_hash}-{viewport}.png"
+    diff_object_path = (
+        f"{user_id}/{scan_id}/{page_hash}-{viewport}-diff.png"
+        if diff_bytes
+        else None
+    )
+    storage = client.storage.from_("scan-screenshots")
+    storage.upload(
+        object_path,
+        current_png,
+        {"content-type": "image/png", "upsert": "true"},
+    )
+    try:
+        if diff_object_path and diff_bytes:
+            storage.upload(
+                diff_object_path,
+                diff_bytes,
+                {"content-type": "image/png", "upsert": "true"},
+            )
+        client.table("scan_screenshots").upsert(
+            {
+                "scan_id": scan_id,
+                "user_id": user_id,
+                "page_url": page_url,
+                "viewport": viewport,
+                "object_path": object_path,
+                "diff_object_path": diff_object_path,
+                "baseline_object_path": (
+                    str(baseline_row["object_path"]) if baseline_row else None
+                ),
+                "baseline_scan_id": str(baseline_row["scan_id"]) if baseline_row else None,
+                "changed_percent": changed_percent,
+            },
+            on_conflict="scan_id,page_url,viewport",
+        ).execute()
+    except Exception:
+        storage.remove([path for path in (object_path, diff_object_path) if path])
+        raise
+
+    return {
+        "baseline_scan_id": str(baseline_row["scan_id"]) if baseline_row else None,
+        "changed_percent": changed_percent,
+        "dimensions_changed": bool(comparison.get("dimensionsChanged")),
+    }
 
 
 def scanner_insert_finding_and_investigation(

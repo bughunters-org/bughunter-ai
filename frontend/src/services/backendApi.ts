@@ -155,6 +155,14 @@ interface ApiScanPage {
   load_time_ms: number | null;
   issues_count: number;
   tested_at: string | null;
+  screenshots: {
+    viewport: ViewportOption;
+    url: string;
+    baseline_scan_id: string | null;
+    baseline_url: string | null;
+    diff_url: string | null;
+    changed_percent: number | null;
+  }[];
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -260,6 +268,7 @@ function mapScan(scan: ApiScan): Scan {
     viewports: scan.scan_config.viewports ?? ['desktop', 'tablet', 'mobile'],
     issuesFound: scan.total_issues,
     status: scan.status === 'cancelled' ? 'failed' : scan.status,
+    errorMessage: scan.error_message ?? undefined,
     repoFullName: scan.scan_config.repo_full_name,
     branch: scan.scan_config.branch,
     modules: mapModules(scan),
@@ -302,7 +311,7 @@ function mapFinding(finding: ApiFinding): Finding {
       consoleLogs: finding.element_selector
         ? [`Selector: ${finding.element_selector}`]
         : [],
-      screenshotPlaceholderLabel: 'Screenshot capture is not stored in Supabase.',
+      screenshotPlaceholderLabel: 'View rendered screenshots on the Live Scan page when available.',
     },
     aiHypothesis: {
       status:
@@ -394,6 +403,14 @@ function mapScanPage(page: ApiScanPage): ScanPageRecord {
     loadTimeMs: page.load_time_ms ?? undefined,
     issuesCount: page.issues_count,
     testedAt: page.tested_at ?? undefined,
+    screenshots: (page.screenshots ?? []).map((screenshot) => ({
+      viewport: screenshot.viewport,
+      url: screenshot.url,
+      baselineScanId: screenshot.baseline_scan_id ?? undefined,
+      baselineUrl: screenshot.baseline_url ?? undefined,
+      diffUrl: screenshot.diff_url ?? undefined,
+      changedPercent: screenshot.changed_percent ?? undefined,
+    })),
   };
 }
 

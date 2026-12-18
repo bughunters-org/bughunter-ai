@@ -52,6 +52,16 @@ export interface ScanPageRecord {
   loadTimeMs?: number;
   issuesCount: number;
   testedAt?: string;
+  screenshots: ScanScreenshotRecord[];
+}
+
+export interface ScanScreenshotRecord {
+  viewport: ViewportOption;
+  url: string;
+  baselineScanId?: string;
+  baselineUrl?: string;
+  diffUrl?: string;
+  changedPercent?: number;
 }
 
 export interface UserSettings {
@@ -93,6 +103,7 @@ export interface Scan {
   viewports: ViewportOption[];
   issuesFound: number;
   status: ScanStatus;
+  errorMessage?: string;
   repoFullName?: string;
   branch?: string;
   modules: ScanModuleProgress[];

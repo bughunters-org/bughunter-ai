@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Globe, Clock, ArrowRight, CheckCircle2, XCircle } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { backendApi } from '@/services/backendApi';
-import { ScanPageRecord } from '@/types';
+import { ScanPageRecord, ViewportOption } from '@/types';
 import { StatusBadge } from '@/components/ui/Badges';
 import { ScanProgressCard } from '@/components/app/ScanProgressCard';
 import { ScreenshotPreview } from '@/components/app/ScreenshotPreview';
@@ -13,6 +13,10 @@ export const LiveScanPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const { scans, cancelScan } = useApp();
   const [scanPages, setScanPages] = useState<ScanPageRecord[]>([]);
+  const [scanPagesError, setScanPagesError] = useState('');
+  const [selectedViewport, setSelectedViewport] = useState<ViewportOption>('desktop');
+  const [selectedScreenshotPage, setSelectedScreenshotPage] = useState('');
+  const [screenshotMode, setScreenshotMode] = useState<'current' | 'baseline' | 'diff'>('current');
 
   const requestedId = searchParams.get('scanId');
   const activeScan = scans.find((s) => s.id === requestedId) ?? scans[0];
@@ -21,23 +25,53 @@ export const LiveScanPage: React.FC = () => {
   const activePagesTested = activeScan?.pagesTested ?? 0;
 
   useEffect(() => {
+    setSelectedViewport(activeScan?.viewports[0] ?? 'desktop');
+    setSelectedScreenshotPage('');
+    setScreenshotMode('current');
+  }, [activeScanId]);
+
+  useEffect(() => {
     if (!activeScanId) {
       setScanPages([]);
+      setScanPagesError('');
       return;
     }
     let cancelled = false;
     backendApi
       .listScanPages(activeScanId)
       .then((pages) => {
-        if (!cancelled) setScanPages(pages);
+        if (!cancelled) {
+          setScanPages(pages);
+          setScanPagesError('');
+        }
       })
-      .catch(() => {
-        if (!cancelled) setScanPages([]);
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setScanPagesError(
+            error instanceof Error ? error.message : 'Could not load rendered screenshots.'
+          );
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [activeScanId, activeScanStatus, activePagesTested]);
+
+  const screenshotPages = scanPages.filter((scanPage) =>
+    scanPage.screenshots.some((screenshot) => screenshot.viewport === selectedViewport)
+  );
+  const screenshotPage =
+    screenshotPages.find((scanPage) => scanPage.pageUrl === selectedScreenshotPage) ??
+    screenshotPages[0];
+  const selectedScreenshot = screenshotPage?.screenshots.find(
+    (screenshot) => screenshot.viewport === selectedViewport
+  );
+  const screenshotSrc =
+    screenshotMode === 'baseline'
+      ? selectedScreenshot?.baselineUrl
+      : screenshotMode === 'diff'
+        ? selectedScreenshot?.diffUrl
+        : selectedScreenshot?.url;
 
   if (!activeScan) {
     return (
@@ -111,6 +145,15 @@ export const LiveScanPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {activeScan.status === 'failed' && activeScan.errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#F2C6C9] bg-[#FFF7F7] px-4 py-3 text-sm text-[#8F242B]"
+        >
+          <strong>Scan could not finish:</strong> {activeScan.errorMessage}
+        </div>
+      )}
 
       {/* Scan Overview Banner */}
       <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-6 shadow-card">
@@ -209,11 +252,113 @@ export const LiveScanPage: React.FC = () => {
 
         {/* Screenshot Preview */}
         <div className="lg:col-span-7 space-y-6">
+          {scanPagesError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[#F2C6C9] bg-[#FFF7F7] px-4 py-3 text-xs text-[#8F242B]"
+            >
+              Could not load browser captures: {scanPagesError}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Screenshot viewport">
+              {activeScan.viewports.map((viewport) => (
+                <button
+                  key={viewport}
+                  type="button"
+                  aria-pressed={selectedViewport === viewport}
+                  onClick={() => {
+                    setSelectedViewport(viewport);
+                    setScreenshotMode('current');
+                  }}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium capitalize transition-colors ${
+                    selectedViewport === viewport
+                      ? 'border-[#167F70] bg-[#EDFBF7] text-[#167F70]'
+                      : 'border-[#E5EFEB] bg-white text-[#687A76] hover:border-[#A7E9DC]'
+                  }`}
+                >
+                  {viewport}
+                </button>
+              ))}
+            </div>
+            {screenshotPages.length > 1 && (
+              <label className="flex items-center gap-2 text-xs text-[#687A76]">
+                Page
+                <select
+                  value={screenshotPage?.pageUrl ?? ''}
+                  onChange={(event) => {
+                    setSelectedScreenshotPage(event.target.value);
+                    setScreenshotMode('current');
+                  }}
+                  className="max-w-[260px] rounded-lg border border-[#E5EFEB] bg-white px-2.5 py-1.5 text-xs text-[#172522]"
+                >
+                  {screenshotPages.map((page) => (
+                    <option key={page.id} value={page.pageUrl}>
+                      {page.pageTitle || page.pageUrl}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {([
+              ['current', 'Current'],
+              ['baseline', 'Previous baseline'],
+              ['diff', 'Pixel diff'],
+            ] as const).map(([mode, label]) => {
+              const disabled =
+                mode === 'baseline'
+                  ? !selectedScreenshot?.baselineUrl
+                  : mode === 'diff'
+                    ? !selectedScreenshot?.diffUrl
+                    : !selectedScreenshot?.url;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  disabled={disabled}
+                  aria-pressed={screenshotMode === mode}
+                  onClick={() => setScreenshotMode(mode)}
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    screenshotMode === mode
+                      ? 'bg-[#172522] text-white'
+                      : 'border border-[#E5EFEB] bg-white text-[#687A76] hover:border-[#A7E9DC]'
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+            {selectedScreenshot?.changedPercent !== undefined && (
+              <span className="ml-auto text-[11px] text-[#687A76]">
+                {selectedScreenshot.changedPercent.toFixed(2)}% pixels changed
+              </span>
+            )}
+          </div>
           <ScreenshotPreview
-            title={`Captured Viewport Preview — ${activeScan.websiteDomain}`}
-            viewport={activeScan.viewports[0] ?? 'desktop'}
-            placeholderNote="Live Playwright screenshots render here when the backend capture pipeline is attached."
+            title={
+              screenshotPage?.pageTitle ||
+              screenshotPage?.pageUrl ||
+              `Rendered preview — ${activeScan.websiteDomain}`
+            }
+            src={screenshotSrc}
+            viewport={selectedViewport}
+            placeholderNote={
+              activeScan.targetType !== 'website'
+                ? 'Browser captures are available for live website scans; source archives remain static analysis only.'
+                : activeScan.status === 'running' || activeScan.status === 'queued'
+                  ? 'Waiting for the browser to render this page and viewport.'
+                  : 'No screenshot was captured for this page and viewport.'
+            }
           />
+          <p className="text-[11px] leading-relaxed text-[#687A76]">
+            {selectedScreenshot?.baselineScanId
+              ? 'Pixel diff compares this capture with the latest completed scan of the same page and viewport. Dynamic content can create expected differences.'
+              : selectedScreenshot
+                ? 'This is the first saved capture for this page and viewport; it becomes the baseline for later scans.'
+                : 'Responsive checks run in Chromium. Screenshots are retained for up to the first 10 crawled pages.'}
+          </p>
 
           {scanPages.length > 0 && (
             <div className="rounded-[20px] border border-[#E5EFEB] bg-white p-5">
