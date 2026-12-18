@@ -1,9 +1,4 @@
-export type TestingCategory =
-  | 'functional'
-  | 'ui_visual'
-  | 'security'
-  | 'accessibility'
-  | 'ai_investigation';
+export type TestingCategory = 'ui_visual';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low';
 

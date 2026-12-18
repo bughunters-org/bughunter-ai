@@ -10,10 +10,7 @@ import {
   ScanSearch,
   BrainCircuit,
   CheckCircle2,
-  MousePointerClick,
   PanelsTopLeft,
-  ShieldCheck,
-  Accessibility,
   Terminal,
   GitBranch,
   ArrowRight,
@@ -179,48 +176,19 @@ export const LandingPage: React.FC = () => {
           <div className="mx-auto max-w-[1240px] px-4 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-2xl text-center">
               <span className="inline-flex rounded-full border border-[#DDF8F1] bg-[#F6FCFA] px-3 py-1 text-xs font-semibold text-[#167F70]">
-                Five Testing Categories
+                UI &amp; Visual Testing
               </span>
               <h2 className="mt-4 font-display text-3xl font-bold tracking-tight text-[#172522] sm:text-4xl">
-                Everything your website needs to be checked.
+                Focused visual &amp; responsive inspection.
               </h2>
             </div>
 
-            <div className="mt-12 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-6">
+            <div className="mt-12 mx-auto max-w-xl">
               <FeatureCard
-                className="lg:col-span-2"
                 accent="mint"
-                title="Functional Testing"
-                description="Discover broken links, failed interactions, form issues, JavaScript errors and failed network requests."
-                icon={MousePointerClick}
-              />
-              <FeatureCard
-                className="lg:col-span-2"
-                accent="white"
                 title="UI & Visual Testing"
-                description="Identify layout problems, text clipping, overlapping elements, responsive issues and visual inconsistencies."
+                description="Render pages across desktop, tablet, and mobile viewports, detect layout overflow and off-screen controls, and compare screenshots with pixelmatch."
                 icon={PanelsTopLeft}
-              />
-              <FeatureCard
-                className="lg:col-span-2"
-                accent="mint"
-                title="Security Testing"
-                description="Check security headers, configuration issues, exposed secrets and vulnerable dependencies where source access is available."
-                icon={ShieldCheck}
-              />
-              <FeatureCard
-                className="lg:col-span-3"
-                accent="white"
-                title="Accessibility Testing"
-                description="Detect missing labels, missing alternative text, contrast issues and accessibility violations."
-                icon={Accessibility}
-              />
-              <FeatureCard
-                className="lg:col-span-3"
-                accent="mint"
-                title="AI Investigation"
-                description="Turn collected findings into understandable explanations, probable root causes and actionable repair suggestions."
-                icon={BrainCircuit}
               />
             </div>
           </div>

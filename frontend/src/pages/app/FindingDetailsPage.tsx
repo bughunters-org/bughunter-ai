@@ -5,7 +5,6 @@ import {
   Terminal,
   Network,
   FileCode2,
-  BrainCircuit,
   Wrench,
   GitBranch,
   CheckCircle2,
@@ -22,7 +21,7 @@ import { CATEGORY_LABELS } from '@/utils/format';
 export const FindingDetailsPage: React.FC = () => {
   const { findingId } = useParams<{ findingId: string }>();
   const navigate = useNavigate();
-  const { findings, createRepairFromFinding, regenerateInvestigation, updateFindingStatus } =
+  const { findings, createRepairFromFinding, updateFindingStatus } =
     useApp();
   const [tempScreenshotUrl, setTempScreenshotUrl] = useState<string | null>(null);
 
@@ -283,23 +282,6 @@ export const FindingDetailsPage: React.FC = () => {
                 <Wrench className="h-4 w-4" />
                 Generate Repair Prompt
               </SecondaryButton>
-
-              <div className="grid grid-cols-2 gap-2">
-                <SecondaryButton
-                  type="button"
-                  size="sm"
-                  pill={false}
-                  onClick={() => regenerateInvestigation(finding.id)}
-                >
-                  <BrainCircuit className="h-3.5 w-3.5" />
-                  Investigate with AI
-                </SecondaryButton>
-                <Link to={`/app/investigation?findingId=${finding.id}`}>
-                  <SecondaryButton type="button" size="sm" pill={false} className="w-full">
-                    Open Workspace
-                  </SecondaryButton>
-                </Link>
-              </div>
             </div>
           </div>
         </div>

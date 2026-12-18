@@ -325,11 +325,7 @@ async def run_scan_job(
     pages_tested = 0
     total_issues = 0
 
-    run_functional = testing_modules.get("functional", True)
     run_visual = testing_modules.get("visual", True)
-    run_security = testing_modules.get("security", True)
-    run_a11y = testing_modules.get("accessibility", True)
-    run_ai = testing_modules.get("ai_investigation", True)
 
     scan_event_bus.publish(
         scan_id,
@@ -382,11 +378,10 @@ async def run_scan_job(
                 try:
                     response = await _with_network_retries(lambda: client.get(url))
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
-                except (httpx.HTTPError, OSError) as exc:
+                except (httpx.HTTPError, OSError):
                     duration_ms = int((time.perf_counter() - started_clock) * 1000)
                     pages_tested += 1
-                    page_issues = 1 if run_functional else 0
-                    page_id = await run_db(
+                    await run_db(
                         scanner_upsert_scan_page,
                         scan_id=scan_id,
                         page_url=url,
@@ -394,41 +389,9 @@ async def run_scan_job(
                         http_status=None,
                         page_status="failed",
                         load_time_ms=duration_ms,
-                        issues_count=page_issues,
+                        issues_count=0,
                         tested_at=now_iso,
                     )
-                    if run_functional:
-                        finding_id = await run_db(
-                            scanner_insert_finding_and_investigation,
-                            scan_id=scan_id,
-                            page_id=page_id,
-                            category="functional",
-                            severity="critical",
-                            title=f"Request failed for {url}",
-                            description=f"HTTP client raised {type(exc).__name__}: {exc}",
-                            affected_url=url,
-                            element_selector=None,
-                            confidence=100.0,
-                            probable_cause="Target endpoint is unreachable, timed out, or refused connection.",
-                            impact="Users cannot load this page.",
-                            recommended_solution="Verify server availability, DNS, TLS certificate, and firewall rules.",
-                            repair_prompt=f"Investigate why {url} fails HTTP GET with {type(exc).__name__}.",
-                            create_investigation=run_ai,
-                        )
-                        total_issues += 1
-                        scan_event_bus.publish(
-                            scan_id,
-                            "finding_detected",
-                            {
-                                "id": finding_id,
-                                "category": "functional",
-                                "severity": "critical",
-                                "title": f"Request failed for {url}",
-                                "viewport": None,
-                                "element_selector": None,
-                                "detection_source": "deterministic",
-                            },
-                        )
 
                     progress = min(95, max(10, int((pages_tested / max(1, page_limit)) * 100)))
                     await run_db(
@@ -462,70 +425,10 @@ async def run_scan_job(
                 effective_html = response.text
                 browser_visual_ran = False
 
-                # 1. Functional checks
-                if run_functional:
-                    if response.status_code >= 400:
-                        severity = "critical" if response.status_code >= 500 else "high"
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": severity,
-                                "title": f"HTTP {response.status_code} error on {url}",
-                                "description": f"GET {url} returned HTTP {response.status_code} in {duration_ms}ms.",
-                                "element_selector": None,
-                                "confidence": 100.0,
-                                "probable_cause": "Broken route, missing resource, or unhandled server exception.",
-                                "impact": "Visitors encounter an error page or broken navigation.",
-                                "recommended_solution": "Inspect server route handlers and fix broken internal links.",
-                            }
-                        )
-                    elif duration_ms > 3000:
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": "medium",
-                                "title": f"Slow page response ({duration_ms}ms)",
-                                "description": f"GET {url} took {duration_ms}ms, exceeding the 3000ms threshold.",
-                                "element_selector": None,
-                                "confidence": 95.0,
-                                "probable_cause": "Uncached query, heavy SSR computation, or upstream latency.",
-                                "impact": "Degraded user experience and higher bounce rates.",
-                                "recommended_solution": "Profile endpoint latency and enable caching or compression.",
-                            }
-                        )
-
-                # 2. Security header checks
                 headers_lower = {k.lower(): v for k, v in response.headers.items()}
                 content_type = headers_lower.get("content-type", "")
                 if "text/html" in content_type:
-                    if run_security and pages_tested == 1:
-                        missing_headers = [
-                            h
-                            for h in (
-                                "content-security-policy",
-                                "x-frame-options",
-                                "x-content-type-options",
-                            )
-                            if h not in headers_lower
-                        ]
-                        if url.startswith("https://") and "strict-transport-security" not in headers_lower:
-                            missing_headers.append("strict-transport-security")
-                        if missing_headers:
-                            pending_findings.append(
-                                {
-                                    "category": "security",
-                                    "severity": "medium",
-                                    "title": "Missing recommended HTTP security headers",
-                                    "description": f"Response omits security headers: {', '.join(missing_headers)}.",
-                                    "element_selector": None,
-                                    "confidence": 100.0,
-                                    "probable_cause": "Web server or reverse proxy does not emit standard hardening headers.",
-                                    "impact": "Increased exposure to clickjacking, MIME-sniffing, or XSS.",
-                                    "recommended_solution": "Configure server middleware or reverse proxy to set CSP, X-Frame-Options, X-Content-Type-Options, and HSTS.",
-                                }
-                            )
-
-                    # 3. Real Browser UI & Visual Testing (Playwright + Pillow + Gemini)
+                    # Real Browser UI & Visual Testing (Playwright + Pillow + Gemini)
                     if run_visual:
                         async def _emit_browser_status(
                             stage: str, vp: str | None, msg: str
@@ -571,21 +474,6 @@ async def run_scan_job(
                                 effective_url = browser_res.final_url
                             if browser_res.page_title:
                                 page_title = browser_res.page_title
-                            if run_functional and browser_res.console_errors:
-                                pending_findings.append(
-                                    {
-                                        "category": "functional",
-                                        "severity": "medium",
-                                        "title": f"{len(browser_res.console_errors)} browser console error(s) on {effective_url}",
-                                        "description": " | ".join(browser_res.console_errors[:4]),
-                                        "element_selector": None,
-                                        "confidence": 96.0,
-                                        "detection_source": "deterministic",
-                                        "probable_cause": "Uncaught client-side JavaScript exception or failed runtime resource.",
-                                        "impact": "Interactive features or rendering may degrade in the browser.",
-                                        "recommended_solution": "Inspect browser console errors and resolve runtime failures.",
-                                    }
-                                )
 
                             for vp_res in browser_res.viewport_results:
                                 (
@@ -627,7 +515,7 @@ async def run_scan_job(
 
                                 guidance_map: dict[int, dict[str, str]] = {}
                                 ai_model_name: str | None = None
-                                if run_ai and (vp_res.findings or vp_res.viewport == browser_res.viewport_results[0].viewport):
+                                if vp_res.findings or vp_res.viewport == browser_res.viewport_results[0].viewport:
                                     scan_event_bus.publish(
                                         scan_id,
                                         "browser_status",
@@ -711,105 +599,6 @@ async def run_scan_job(
                     analyzer.feed(effective_html)
                     if not page_title:
                         page_title = analyzer.title_text.strip() or None
-                    if run_security:
-                        from .source_scanner import _analyze_source
-
-                        _, inline_source_findings = _analyze_source(
-                            source_path=PurePosixPath(urlparse(effective_url).path).name
-                            or "index.html",
-                            content=response.text,
-                            page_url=effective_url,
-                            testing_modules={"security": True},
-                            viewports=viewports,
-                        )
-                        pending_findings.extend(inline_source_findings)
-                    pending_findings.extend(
-                        await _analyze_linked_assets(
-                            client,
-                            analyzer,
-                            testing_modules=testing_modules,
-                            viewports=viewports,
-                        )
-                    )
-
-                    if run_a11y:
-                        if not analyzer.has_title:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "medium",
-                                    "title": "Missing or empty <title> element",
-                                    "description": f"Page {url} does not contain a non-empty <title> tag.",
-                                    "element_selector": "head > title",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Template or route head metadata omitted the title tag.",
-                                    "impact": "Screen readers and browser tabs cannot identify the page.",
-                                    "recommended_solution": "Add a unique, descriptive <title> inside <head>.",
-                                }
-                            )
-                        if not analyzer.html_lang:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "low",
-                                    "title": "Missing lang attribute on <html>",
-                                    "description": f"The <html> element on {url} has no lang attribute.",
-                                    "element_selector": "html",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Root HTML document layout omits document language.",
-                                    "impact": "Assistive technologies may select an incorrect voice profile.",
-                                    "recommended_solution": 'Set lang="en" (or appropriate BCP 47 tag) on <html>.',
-                                }
-                            )
-                        if analyzer.images_missing_alt > 0:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "medium",
-                                    "title": f"{analyzer.images_missing_alt} image(s) missing alt attribute",
-                                    "description": f"Found {analyzer.images_missing_alt} <img> tag(s) without an alt attribute on {url}.",
-                                    "element_selector": "img:not([alt])",
-                                    "confidence": 100.0,
-                                    "probable_cause": "Image elements rendered without alternative text.",
-                                    "impact": "Screen reader users cannot perceive image content.",
-                                    "recommended_solution": 'Add descriptive alt="..." text (or alt="" for decorative images).',
-                                }
-                            )
-                        if analyzer.controls_missing_labels > 0:
-                            pending_findings.append(
-                                {
-                                    "category": "accessibility",
-                                    "severity": "high",
-                                    "title": f"{analyzer.controls_missing_labels} form control(s) missing labels",
-                                    "description": (
-                                        f"Found form controls without an associated label or "
-                                        f"accessible name on {url}."
-                                    ),
-                                    "element_selector": "input, select, textarea",
-                                    "confidence": 90.0,
-                                    "probable_cause": "Form controls are not associated with visible or accessible labels.",
-                                    "impact": "Assistive technology users may not know what information a control expects.",
-                                    "recommended_solution": "Associate each control with a <label>, aria-label, or aria-labelledby attribute.",
-                                }
-                            )
-
-                    if run_functional and analyzer.anchors_missing_href:
-                        pending_findings.append(
-                            {
-                                "category": "functional",
-                                "severity": "medium",
-                                "title": "Anchor element missing href",
-                                "description": (
-                                    f"Found {analyzer.anchors_missing_href} anchor element(s) "
-                                    f"without an href on {url}."
-                                ),
-                                "element_selector": "a:not([href])",
-                                "confidence": 95.0,
-                                "probable_cause": "An anchor is being used without a navigation destination.",
-                                "impact": "The element may not behave as an actionable link.",
-                                "recommended_solution": "Add a valid href or use a button for non-navigation actions.",
-                            }
-                        )
 
                     if (
                         run_visual
@@ -918,7 +707,7 @@ async def run_scan_job(
                             f"Probable cause: {item['probable_cause']}\n"
                             f"Recommended solution: {item['recommended_solution']}"
                         ),
-                        create_investigation=run_ai,
+                        create_investigation=False,
                         viewport=viewport_name,
                         bounding_box=bbox,
                         evidence=ev,

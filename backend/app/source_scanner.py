@@ -18,7 +18,7 @@ from .db import (
     scanner_upsert_source_file,
 )
 from .scanner import PageAnalyzer
-from .source_redaction import _SECRET_PATTERNS, redact_source_secrets
+from .source_redaction import redact_source_secrets
 from .source_context import MAX_SOURCE_CONTEXT_FILE_BYTES
 
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
@@ -317,68 +317,6 @@ def _analyze_source(
         analyzer.feed(content)
         page_title = analyzer.title_text.strip() or source_path
 
-        if testing_modules.get("functional", True) and analyzer.anchors_missing_href:
-            findings.append(
-                _make_finding(
-                    category="functional",
-                    severity="medium",
-                    title="Anchor element missing href",
-                    description=(
-                        f"{source_path} contains {analyzer.anchors_missing_href} "
-                        "anchor element(s) without an href."
-                    ),
-                    recommended_solution="Add a valid href or use a button for non-navigation actions.",
-                )
-            )
-
-        if testing_modules.get("accessibility", True):
-            if not analyzer.has_title:
-                findings.append(
-                    _make_finding(
-                        category="accessibility",
-                        severity="medium",
-                        title="Missing or empty <title> element",
-                        description=f"{source_path} does not contain a non-empty <title> element.",
-                        recommended_solution="Add a unique, descriptive <title> inside <head>.",
-                    )
-                )
-            if not analyzer.html_lang:
-                findings.append(
-                    _make_finding(
-                        category="accessibility",
-                        severity="low",
-                        title="Missing lang attribute on <html>",
-                        description=f"{source_path} does not declare a document language.",
-                        recommended_solution='Set lang="en" or the appropriate BCP 47 language tag on <html>.',
-                    )
-                )
-            if analyzer.images_missing_alt:
-                findings.append(
-                    _make_finding(
-                        category="accessibility",
-                        severity="medium",
-                        title=f"{analyzer.images_missing_alt} image(s) missing alt attribute",
-                        description=f"{source_path} contains images without an alt attribute.",
-                        recommended_solution='Add descriptive alt text, or alt="" for decorative images.',
-                    )
-                )
-            if analyzer.controls_missing_labels:
-                findings.append(
-                    _make_finding(
-                        category="accessibility",
-                        severity="high",
-                        title=f"{analyzer.controls_missing_labels} form control(s) missing labels",
-                        description=(
-                            f"{source_path} contains form controls without an associated label "
-                            "or accessible name."
-                        ),
-                        recommended_solution=(
-                            "Associate each form control with a <label>, aria-label, or "
-                            "aria-labelledby attribute."
-                        ),
-                    )
-                )
-
         if (
             testing_modules.get("visual", True)
             and "mobile" in viewports
@@ -393,82 +331,6 @@ def _analyze_source(
                     recommended_solution='Add <meta name="viewport" content="width=device-width, initial-scale=1.0">.',
                 )
             )
-
-    if testing_modules.get("security", True):
-        for secret_name, pattern in _SECRET_PATTERNS:
-            match = pattern.search(content)
-            if match:
-                captured_value = match.group(1) if match.lastindex else ""
-                if captured_value.lower().startswith(
-                    ("your_", "change", "replace", "example", "placeholder")
-                ):
-                    continue
-                findings.append(
-                    _make_finding(
-                        category="security",
-                        severity="critical",
-                        title=f"Possible hard-coded {secret_name}",
-                        description=(
-                            f"A credential-like value was detected in {source_path}. "
-                            "The value is not included in this report."
-                        ),
-                        recommended_solution=(
-                            "Remove the credential from source history, rotate it, and load it "
-                            "from a server-side secret manager."
-                        ),
-                    )
-                )
-
-        if analyzer and analyzer.insecure_forms:
-            findings.append(
-                _make_finding(
-                    category="security",
-                    severity="high",
-                    title="Form submits over unencrypted HTTP",
-                    description=f"{source_path} submits form data to an HTTP endpoint.",
-                    recommended_solution="Use HTTPS for every form action that can receive user data.",
-                )
-            )
-
-        if analyzer and analyzer.insecure_resources:
-            findings.append(
-                _make_finding(
-                    category="security",
-                    severity="medium",
-                    title="Mixed-content resource on HTTPS page",
-                    description=(
-                        f"{source_path} loads {len(analyzer.insecure_resources)} resource(s) "
-                        "over unencrypted HTTP."
-                    ),
-                    recommended_solution=(
-                        "Serve page resources over HTTPS to prevent interception or modification."
-                    ),
-                )
-            )
-
-        for title, pattern, description, recommendation in _UNSAFE_SOURCE_PATTERNS:
-            if pattern.search(content):
-                findings.append(
-                    _make_finding(
-                        category="security",
-                        severity="high" if title == "Dynamic code evaluation" else "medium",
-                        title=title,
-                        description=f"{description} Pattern found in {source_path}.",
-                        recommended_solution=recommendation,
-                    )
-                )
-
-        for title, pattern, severity, description, recommendation in _ADDITIONAL_SECURITY_PATTERNS:
-            if pattern.search(content):
-                findings.append(
-                    _make_finding(
-                        category="security",
-                        severity=severity,
-                        title=title,
-                        description=f"{description} Pattern found in {source_path}.",
-                        recommended_solution=recommendation,
-                    )
-                )
 
     return page_title, findings
 
@@ -601,7 +463,7 @@ async def run_source_scan_job(
                             f"Probable cause: {probable_cause}\n"
                             f"Recommended solution: {recommendation}"
                         ),
-                        create_investigation=testing_modules.get("ai_investigation", True),
+                        create_investigation=False,
                     )
                 total_issues += len(findings)
                 await run_db(

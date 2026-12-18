@@ -126,10 +126,7 @@ export const FindingsPage: React.FC = () => {
             onChange={setCategoryFilter}
             options={[
               { label: 'All', value: 'all' },
-              { label: 'Functional', value: 'functional' },
               { label: 'UI & Visual', value: 'ui_visual' },
-              { label: 'Security', value: 'security' },
-              { label: 'Accessibility', value: 'accessibility' },
             ]}
           />
           <FilterDropdown

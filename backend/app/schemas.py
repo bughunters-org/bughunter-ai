@@ -53,11 +53,7 @@ class ProfileUpdate(BaseModel):
 # 2. SCANS
 
 class TestingModulesConfig(BaseModel):
-    functional: bool = True
     visual: bool = True
-    security: bool = True
-    accessibility: bool = True
-    ai_investigation: bool = True
 
 
 class ScanCreate(BaseModel):

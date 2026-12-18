@@ -95,7 +95,7 @@ export const OverviewPage: React.FC = () => {
               className="mt-5"
               icon={ScanSearch}
               title="No scans recorded yet"
-              description="Start your first website audit to inspect functional, visual, security, and accessibility issues."
+              description="Start your first website audit to inspect UI & visual layout issues across desktop, tablet, and mobile."
               action={
                 <Link to="/app/new-scan">
                   <PrimaryButton size="sm">Start Website Audit</PrimaryButton>
@@ -164,7 +164,7 @@ export const OverviewPage: React.FC = () => {
           <div>
             <h2 className="font-display text-base font-semibold text-[#172522]">Recent Activity</h2>
             <p className="text-xs text-[#687A76]">
-              Timeline of scans, findings, AI investigations, approvals, and verifications
+              Timeline of scans, findings, approvals, and verifications
             </p>
           </div>
         </div>

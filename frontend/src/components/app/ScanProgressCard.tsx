@@ -4,22 +4,14 @@ import {
   CircleDot,
   Clock,
   AlertCircle,
-  MousePointerClick,
   PanelsTopLeft,
-  ShieldCheck,
-  Accessibility,
-  BrainCircuit,
 } from 'lucide-react';
 import { ScanModuleProgress, TestingCategory } from '@/types';
 import { StatusBadge } from '@/components/ui/Badges';
 import { cn } from '@/utils/format';
 
 const MODULE_ICONS: Record<TestingCategory, React.FC<{ className?: string }>> = {
-  functional: MousePointerClick,
   ui_visual: PanelsTopLeft,
-  security: ShieldCheck,
-  accessibility: Accessibility,
-  ai_investigation: BrainCircuit,
 };
 
 export const ScanProgressCard: React.FC<{ module: ScanModuleProgress }> = ({ module }) => {

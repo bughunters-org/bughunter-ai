@@ -33,7 +33,6 @@ interface AppContextValue {
   cancelScan: (scanId: string) => Promise<void>;
   deleteScan: (scanId: string) => Promise<void>;
   updateFindingStatus: (findingId: string, status: FindingStatus) => void;
-  regenerateInvestigation: (findingId: string) => void;
   updateRepairStatus: (
     repairId: string,
     status: RepairStatus,
@@ -217,28 +216,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch (error) {
         addToast({
           title: 'Could not update finding',
-          description: getErrorMessage(error),
-          variant: 'error',
-        });
-      }
-    },
-    [addToast]
-  );
-
-  const regenerateInvestigation = useCallback(
-    async (findingId: string) => {
-      try {
-        await backendApi.createInvestigation(findingId);
-        const finding = await backendApi.getFinding(findingId);
-        setFindings((prev) => prev.map((item) => (item.id === findingId ? finding : item)));
-        addToast({
-          title: 'AI Investigation complete',
-          description: 'Fresh AI root-cause analysis has been generated and saved.',
-          variant: 'success',
-        });
-      } catch (error) {
-        addToast({
-          title: 'Could not run AI investigation',
           description: getErrorMessage(error),
           variant: 'error',
         });
@@ -496,7 +473,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelScan,
         deleteScan,
         updateFindingStatus,
-        regenerateInvestigation,
         updateRepairStatus,
         createRepairFromFinding,
         connectRepository,
