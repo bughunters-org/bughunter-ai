@@ -6,10 +6,8 @@ import asyncio
 import ipaddress
 import os
 import socket
-import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Callable, Awaitable
 from urllib.parse import urlparse
 
@@ -810,19 +808,6 @@ async def inspect_page_with_playwright(
 ) -> BrowserPageRenderResult:
     """Render a target URL in headless Chromium across selected viewports and audit UI defects."""
     validate_scan_target_url(url, allow_local=allow_local)
-
-    if sys.platform == "win32" and isinstance(
-        asyncio.get_running_loop(), asyncio.SelectorEventLoop
-    ):
-        raise RuntimeError(
-            "UI & Visual Testing requires a Windows event loop with subprocess support. "
-            "Uvicorn's `--reload` mode selects a SelectorEventLoop that cannot launch "
-            "Playwright; restart the backend without `--reload`."
-        )
-
-    local_browsers_dir = Path(__file__).resolve().parent.parent / ".playwright-browsers"
-    if not os.environ.get("PLAYWRIGHT_BROWSERS_PATH") and local_browsers_dir.is_dir():
-        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(local_browsers_dir)
 
     requested_viewports = [v for v in viewports if v in VIEWPORT_SPECS] or ["desktop"]
 
