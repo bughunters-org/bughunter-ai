@@ -45,11 +45,13 @@ npm run dev
 
 Start a scan with one of three sources:
 
-- **Website URL**: crawls reachable pages, checks HTTP responses and HTML, and inspects up to 10 same-origin JavaScript/CSS assets per page.
+- **Website URL**: crawls linked pages within the configured page/depth limits, checks HTTP responses and HTML, and inspects up to 10 same-origin JavaScript/CSS assets per page. Checks are passive; the scanner does not submit forms or send exploit payloads.
 - **Public GitHub repository**: downloads the repository archive and statically inspects source files. Private repositories are not supported until GitHub App access is configured.
 - **ZIP or folder upload**: select a ZIP or a folder; folders are compressed locally in the browser before upload. Uploaded source code is never executed by the backend.
 
-Source archives are limited to 50 MB compressed, 150 MB expanded, 10,000 ZIP entries, and 5 MB per source file. The static scan reviews common text and source formats, including HTML, CSS, JavaScript/TypeScript, Python, and configuration files. Checks are best-effort, not a substitute for language-specific security tools.
+The scanner is not an unlimited or browser-driven security test: website scans are capped at 100 pages and depth 5, inspect at most 10 linked source assets per page, and do not execute JavaScript, render screenshots, interact with controls, or actively probe vulnerabilities. Source scans use local heuristic checks; they do not install dependencies or run uploaded code.
+
+Source archives are limited to 50 MB compressed, 150 MB expanded, 10,000 ZIP entries, and 5 MB per source file. The static scan reviews common text and source formats, including HTML, CSS, JavaScript/TypeScript, Python, and configuration files. The optional AI Investigation module uses NVIDIA NIM only when `NVIDIA_API_KEY` is configured; without it, deterministic checks still run, but scan findings receive no automatic AI investigation. Checks are best-effort, not a substitute for language-specific security tools.
 
 ## Core API Endpoints
 

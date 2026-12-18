@@ -31,6 +31,7 @@ class PageAnalyzer(HTMLParser):
         self.has_viewport_meta = False
         self.images_missing_alt = 0
         self.insecure_forms: list[str] = []
+        self.insecure_resources: set[str] = set()
         self.anchors_missing_href = 0
         self.source_assets: set[str] = set()
         self.internal_links: set[str] = set()
@@ -54,6 +55,13 @@ class PageAnalyzer(HTMLParser):
         if parsed.scheme == base.scheme and parsed.netloc == base.netloc:
             self.source_assets.add(resolved)
 
+    def _record_insecure_resource(self, source: str | None) -> None:
+        if not source or urlparse(self.base_url).scheme != "https":
+            return
+        resolved = urljoin(self.base_url, source)
+        if urlparse(resolved).scheme == "http":
+            self.insecure_resources.add(resolved)
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attr_map = {k.lower(): v for k, v in attrs}
 
@@ -61,10 +69,12 @@ class PageAnalyzer(HTMLParser):
             self.html_lang = attr_map.get("lang")
         elif tag == "script":
             self._add_source_asset(attr_map.get("src"))
+            self._record_insecure_resource(attr_map.get("src"))
         elif tag == "link" and "stylesheet" in (
             (attr_map.get("rel") or "").lower().split()
         ):
             self._add_source_asset(attr_map.get("href"))
+            self._record_insecure_resource(attr_map.get("href"))
         elif tag == "title":
             self.in_title = True
         elif tag == "label":
@@ -87,6 +97,9 @@ class PageAnalyzer(HTMLParser):
         elif tag == "img":
             if "alt" not in attr_map:
                 self.images_missing_alt += 1
+            self._record_insecure_resource(attr_map.get("src"))
+        elif tag in {"audio", "iframe", "source", "video"}:
+            self._record_insecure_resource(attr_map.get("src"))
         elif tag == "form":
             action = attr_map.get("action") or ""
             if action.startswith("http://") and self.base_url.startswith("https://"):

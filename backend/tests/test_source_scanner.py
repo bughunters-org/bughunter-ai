@@ -60,12 +60,60 @@ class SourceArchiveTests(unittest.TestCase):
             {"https://example.com/app.js", "https://example.com/styles.css"},
         )
 
+    def test_detects_mixed_content_loaded_by_https_pages(self) -> None:
+        analyzer = PageAnalyzer("https://example.com/")
+        analyzer.feed(
+            '<script src="http://cdn.example.net/app.js"></script>'
+            '<img src="http://cdn.example.net/image.png">'
+            '<script src="/secure.js"></script>'
+        )
+
+        self.assertEqual(
+            analyzer.insecure_resources,
+            {
+                "http://cdn.example.net/app.js",
+                "http://cdn.example.net/image.png",
+            },
+        )
+
+    def test_detects_additional_source_security_patterns(self) -> None:
+        _, findings = _analyze_source(
+            source_path="src/server.py",
+            content=(
+                "requests.get(url, verify=False)\n"
+                "subprocess.run(command, shell=True)\n"
+                "yaml.load(untrusted)\n"
+                "allow_origins = ['*']\n"
+            ),
+            page_url="https://source.local/src/server.py",
+            testing_modules={"security": True},
+            viewports=["desktop"],
+        )
+
+        titles = {str(finding["title"]) for finding in findings}
+        self.assertIn("TLS certificate verification disabled", titles)
+        self.assertIn("Potential unsafe shell command execution", titles)
+        self.assertIn("Potential unsafe deserialization", titles)
+        self.assertIn("Permissive cross-origin resource sharing", titles)
+
+    def test_source_security_checks_can_be_disabled(self) -> None:
+        _, findings = _analyze_source(
+            source_path="src/server.py",
+            content="requests.get(url, verify=False)",
+            page_url="https://source.local/src/server.py",
+            testing_modules={"security": False},
+            viewports=["desktop"],
+        )
+
+        self.assertEqual(findings, [])
+
     def test_reports_html_accessibility_and_source_security_without_exposing_secret(self) -> None:
         secret = "ghp_abcdefghijklmnopqrstuvwxyz123456"
         _, findings = _analyze_source(
             source_path="src/index.html",
             content=(
                 f"<html><img src='logo.png'><a>link</a><input>"
+                "<script src='http://cdn.example.net/app.js'></script>"
                 f"<script>eval('x');</script>{secret}</html>"
             ),
             page_url="https://source.local/src/index.html",
@@ -83,6 +131,7 @@ class SourceArchiveTests(unittest.TestCase):
         self.assertIn("Missing lang attribute on <html>", titles)
         self.assertIn("Possible hard-coded GitHub access token", titles)
         self.assertIn("Dynamic code evaluation", titles)
+        self.assertIn("Mixed-content resource on HTTPS page", titles)
         self.assertIn("Anchor element missing href", titles)
         self.assertIn("1 form control(s) missing labels", titles)
         self.assertNotIn(secret, descriptions)

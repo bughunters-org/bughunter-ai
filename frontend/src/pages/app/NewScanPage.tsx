@@ -12,6 +12,7 @@ import {
   PanelsTopLeft,
   ShieldCheck,
   Accessibility,
+  Sparkles,
   Play,
   AlertCircle,
   LucideIcon,
@@ -93,26 +94,32 @@ const MODULES_CONFIG: {
   {
     id: 'functional',
     title: 'Functional Testing',
-    description: 'Check broken links, interactions, form submissions, console errors and network failures.',
+    description: 'Crawl linked pages and report HTTP errors, slow responses, and unavailable same-origin source assets.',
     icon: MousePointerClick,
   },
   {
     id: 'ui_visual',
     title: 'UI & Visual Testing',
-    description: 'Inspect layout alignment, overflow, overlapping elements and responsive consistency.',
+    description: 'Check responsive viewport configuration for the selected desktop, tablet, and mobile profiles. This does not render screenshots.',
     icon: PanelsTopLeft,
   },
   {
     id: 'security',
     title: 'Security Testing',
-    description: 'Audit security headers, configuration patterns, and exposed client risks.',
+    description: 'Passively inspect HTTP security headers, HTML resources, and source-code patterns. No exploit payloads are sent.',
     icon: ShieldCheck,
   },
   {
     id: 'accessibility',
     title: 'Accessibility Testing',
-    description: 'Detect missing labels, alt attributes, contrast gaps and keyboard navigation issues.',
+    description: 'Check HTML titles, language, image alternative text, and form control names.',
     icon: Accessibility,
+  },
+  {
+    id: 'ai_investigation',
+    title: 'AI Investigation',
+    description: 'Ask the configured NVIDIA NIM model to explain findings and suggest fixes. Requires NVIDIA_API_KEY on the backend.',
+    icon: Sparkles,
   },
 ];
 
@@ -142,9 +149,9 @@ export const NewScanPage: React.FC = () => {
   const [selectedModules, setSelectedModules] = useState<TestingCategory[]>(
     userSettings?.defaultScanConfig.modules?.length
       ? (userSettings.defaultScanConfig.modules.filter((m) =>
-          ['functional', 'ui_visual', 'security', 'accessibility'].includes(m)
+          ['functional', 'ui_visual', 'security', 'accessibility', 'ai_investigation'].includes(m)
         ) as TestingCategory[])
-      : ['functional', 'ui_visual', 'security', 'accessibility']
+      : ['functional', 'ui_visual', 'security', 'accessibility', 'ai_investigation']
   );
   const [authorized, setAuthorized] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -222,7 +229,7 @@ export const NewScanPage: React.FC = () => {
           visual: selectedModules.includes('ui_visual'),
           security: selectedModules.includes('security'),
           accessibility: selectedModules.includes('accessibility'),
-          ai_investigation: true,
+          ai_investigation: selectedModules.includes('ai_investigation'),
         },
       };
 
@@ -504,6 +511,7 @@ export const NewScanPage: React.FC = () => {
                   <option value={2}>Depth 2</option>
                   <option value={3}>Depth 3 (Recommended)</option>
                   <option value={4}>Depth 4</option>
+                  <option value={5}>Depth 5 (Maximum)</option>
                 </select>
               </div>
             </div>

@@ -101,6 +101,56 @@ _UNSAFE_SOURCE_PATTERNS = (
     ),
 )
 
+_ADDITIONAL_SECURITY_PATTERNS = (
+    (
+        "TLS certificate verification disabled",
+        re.compile(
+            r"""(?i)(?:\bverify\s*=\s*False\b|"""
+            r"""\brejectUnauthorized\s*:\s*false\b|"""
+            r"""\bNODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0\b)"""
+        ),
+        "high",
+        "TLS certificate verification is disabled, allowing an intermediary to impersonate the server.",
+        "Enable certificate verification and remove any NODE_TLS_REJECT_UNAUTHORIZED override.",
+    ),
+    (
+        "Potential unsafe shell command execution",
+        re.compile(
+            r"""(?i)(?:\bos\.system\s*\(|"""
+            r"""\bsubprocess\.(?:run|Popen|call|check_output)\s*\([^)]*\bshell\s*=\s*True)"""
+        ),
+        "high",
+        "Shell command execution can become exploitable when command arguments contain untrusted input.",
+        "Use argument arrays with shell=False and validate any values passed to process execution.",
+    ),
+    (
+        "Potential unsafe deserialization",
+        re.compile(
+            r"""\bpickle\.loads?\s*\(|\byaml\.load\s*\([^,)]*\)"""
+        ),
+        "high",
+        "Deserializing untrusted data with this API can execute code or construct unsafe objects.",
+        "Use a safe data format or a safe loader, and never deserialize data from untrusted sources.",
+    ),
+    (
+        "Permissive cross-origin resource sharing",
+        re.compile(
+            r"""(?i)(?:Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*|"""
+            r"""\ballow_origins\s*=\s*\[[^\]]*["']\*)"""
+        ),
+        "medium",
+        "A wildcard CORS origin may expose authenticated responses to untrusted websites.",
+        "Restrict allowed origins to the specific trusted websites that need access.",
+    ),
+    (
+        "Unsafe framework HTML rendering",
+        re.compile(r"\bdangerouslySetInnerHTML\s*="),
+        "medium",
+        "Review this HTML rendering sink and ensure its value is sanitized before insertion.",
+        "Prefer framework-safe text rendering, or sanitize trusted HTML with a maintained sanitizer.",
+    ),
+)
+
 
 def _source_entries(archive_bytes: bytes) -> list[zipfile.ZipInfo]:
     if len(archive_bytes) > MAX_ARCHIVE_BYTES:
@@ -393,12 +443,40 @@ def _analyze_source(
                 )
             )
 
+        if analyzer and analyzer.insecure_resources:
+            findings.append(
+                _make_finding(
+                    category="security",
+                    severity="medium",
+                    title="Mixed-content resource on HTTPS page",
+                    description=(
+                        f"{source_path} loads {len(analyzer.insecure_resources)} resource(s) "
+                        "over unencrypted HTTP."
+                    ),
+                    recommended_solution=(
+                        "Serve page resources over HTTPS to prevent interception or modification."
+                    ),
+                )
+            )
+
         for title, pattern, description, recommendation in _UNSAFE_SOURCE_PATTERNS:
             if pattern.search(content):
                 findings.append(
                     _make_finding(
                         category="security",
                         severity="high" if title == "Dynamic code evaluation" else "medium",
+                        title=title,
+                        description=f"{description} Pattern found in {source_path}.",
+                        recommended_solution=recommendation,
+                    )
+                )
+
+        for title, pattern, severity, description, recommendation in _ADDITIONAL_SECURITY_PATTERNS:
+            if pattern.search(content):
+                findings.append(
+                    _make_finding(
+                        category="security",
+                        severity=severity,
                         title=title,
                         description=f"{description} Pattern found in {source_path}.",
                         recommended_solution=recommendation,
